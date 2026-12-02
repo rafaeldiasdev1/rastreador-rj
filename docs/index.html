@@ -990,7 +990,7 @@ async function renderHistorico() {
     if (t === 'viagem') {
       const km = v.dist.toFixed(1).replace('.', ',') + ' km';
       const info = v.rota ? v.rota : esc(v.de) + ' → ' + esc(v.para);
-      corpo = '<b>Viagem · ' + km + ' · ' + dur(v.fim - v.inicio) + '</b><span>' + (v.rota ? esc(v.rota) : esc(v.de) + ' → ' + esc(v.para)) + '</span><span>Ignição ligada · ' + (v.via ? 'via ' + esc(v.via) + ' · ' : '') + 'máx. ' + v.max + ' km/h' + (v.media ? ' · média ' + v.media + ' km/h' : '') + '</span>' + (v.excesso ? '<span style="color:var(--la)">⚠ Excesso de velocidade: ' + v.max + ' km/h (' + esc(v.excesso) + ')</span>' : '');
+      corpo = '<b>Viagem · ' + km + ' · ' + dur(v.fim - v.inicio) + '</b><span>' + (v.rota ? esc(v.rota) : esc(v.de) + ' → ' + esc(v.para)) + '</span><span style="color:var(--ci)">⏻ Ligou às ' + hora(v.inicio) + ' · ' + (v.aberto ? 'em andamento' : 'desligou às ' + hora(v.fim)) + '</span><span>' + (v.via ? 'via ' + esc(v.via) + ' · ' : '') + 'máx. ' + v.max + ' km/h' + (v.media ? ' · média ' + v.media + ' km/h' : '') + '</span>' + (v.excesso ? '<span style="color:var(--la)">⚠ Excesso de velocidade: ' + v.max + ' km/h (' + esc(v.excesso) + ')</span>' : '');
     } else if (t === 'parada') {
       corpo = '<b>Parado · ' + dur(v.fim - v.inicio) + (v.aberto ? ' (em andamento)' : '') + '</b><span>' + esc(v.local) + '</span><span>Ignição desligada</span>';
     } else {
