@@ -412,7 +412,7 @@ function confirmar(titulo, texto, cor) {
 }
 
 /* ============ estado comum ============ */
-const st = { online: false, vel: 0, ign: false, bat: null, sats: null, bloq: false, pendente: null, curso: 0, lat: null, lon: null, frac: 0, atual: null, alertas: [], naoLidos: 0 };
+const st = { online: false, vel: 0, ign: false, bat: null, ext: null, sats: null, bloq: false, pendente: null, curso: 0, lat: null, lon: null, frac: 0, atual: null, alertas: [], naoLidos: 0 };
 
 const TIPOS = {
   ign_on: { t: 'Carro ligado', d: 'Ignição ligada', k: 'ign', c: 'ci', i: 'M13 2L4 14h7l-1 8 9-12h-7l1-8z' },
@@ -611,7 +611,7 @@ const Traccar = {
   },
   selecionar(id) {
     this.dev = this.devs.find((d) => d.id === id); store.set('veiculo', id);
-    Object.assign(st, { vel: 0, ign: false, bat: null, sats: null, bloq: false, pendente: null, atual: null, lat: null, lon: null, curso: 0 });
+    Object.assign(st, { vel: 0, ign: false, bat: null, ext: null, sats: null, bloq: false, pendente: null, atual: null, lat: null, lon: null, curso: 0 });
     st.online = this.dev.status === 'online';
     if (Mapa.mk) { Mapa.mk.remove(); Mapa.mk = null; }
     if (this.pos[id]) this.aplicar(this.pos[id]);
@@ -638,6 +638,7 @@ const Traccar = {
     st.lat = p.latitude; st.lon = p.longitude; st.atual = new Date(p.fixTime || p.deviceTime).getTime();
     if ('ignition' in a) st.ign = !!a.ignition;
     if ('power' in a) st.bat = Number(a.power);
+    if ('charge' in a) st.ext = !!a.charge;
     if ('sat' in a) st.sats = a.sat;
     if ('blocked' in a) st.bloq = !!a.blocked;
     if (st.pendente === 'bloq' && st.bloq) st.pendente = null;
@@ -908,7 +909,7 @@ function render() {
   $('m-vel').textContent = st.vel;
   $('m-atual').textContent = st.atual ? (Date.now() - st.atual < 60000 ? 'Atualizado agora' : 'Atualizado às ' + hora(st.atual)) : 'Sem posição';
   $('c-ign').textContent = st.ign ? 'Ligada' : 'Desligada';
-  $('c-bat').textContent = st.bat == null ? '—' : st.bat.toFixed(1).replace('.', ',') + ' V';
+  $('c-bat').textContent = st.bat != null ? st.bat.toFixed(1).replace('.', ',') + ' V' : (st.ext == null ? '—' : (st.ext ? 'Conectada' : 'Desconectada'));
   $('c-gps').textContent = st.sats == null ? '—' : (st.sats >= 6 ? 'Forte' : 'Fraco') + ' · ' + st.sats + ' satélites';
   const bq = $('c-bloq');
   bq.textContent = st.pendente === 'bloq' ? 'Aguardando' : st.bloq ? 'Bloqueado' : 'Liberado';
@@ -1006,7 +1007,7 @@ $('s-sair').addEventListener('click', async () => {
 
 function trocarFonte() {
   Demo.parar(); Traccar.parar();
-  Object.assign(st, { online: false, vel: 0, ign: false, bat: null, sats: null, bloq: false, pendente: null, atual: null });
+  Object.assign(st, { online: false, vel: 0, ign: false, bat: null, ext: null, sats: null, bloq: false, pendente: null, atual: null });
   logado = false; location.hash = '#entrar'; rota();
 }
 
