@@ -1032,8 +1032,13 @@ const Push = {
     this.msg = ''; toast('Notificações desativadas'); renderAlertas();
   },
   async testar() {
-    try { const s = await this.sub(); if (!s) throw new Error('Ative primeiro.'); await this.chamar({ acao: 'teste', endpoint: s.endpoint }); this.msg = ''; toast('Teste enviado'); }
-    catch (e) { this.msg = e.message; renderAlertas(); }
+    try {
+      const s = await this.sub(); if (!s) throw new Error('Ative primeiro.');
+      try { await this.chamar({ acao: 'teste', endpoint: s.endpoint }); }
+      catch (e) { if (!/ainda não ativou/i.test(e.message)) throw e; await this.registrar(s); await this.chamar({ acao: 'teste', endpoint: s.endpoint }); }
+      this.msg = ''; toast('Teste enviado');
+    } catch (e) { this.msg = e.message; }
+    renderAlertas();
   },
   // ao entrar no app: renova os veículos da conta e as preferências, sem incomodar
   async sincronizar() {

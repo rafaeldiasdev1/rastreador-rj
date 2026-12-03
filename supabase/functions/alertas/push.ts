@@ -103,7 +103,10 @@ export function criarPush(c: Ctx) {
   async function veiculosDoToken(token: string): Promise<number[]> {
     if (!c.traccarOn()) throw new Error("Servidor do rastreador ainda não configurado.");
     const r = await fetch(env("TRACCAR_URL").replace(/\/+$/, "") + "/api/devices", { headers: { Authorization: "Bearer " + token, Accept: "application/json" } });
-    if (!r.ok) throw new Error("Não foi possível confirmar sua conta. Entre no app de novo.");
+    if (!r.ok) {
+      console.error("token Traccar recusado", r.status, (await r.text().catch(() => "")).slice(0, 160));
+      throw new Error(`Não foi possível confirmar sua conta (servidor do rastreador respondeu ${r.status}).`);
+    }
     const l = await r.json();
     return (l as Obj[]).map((d) => Number(d.id)).filter(Boolean);
   }
