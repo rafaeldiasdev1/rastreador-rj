@@ -420,6 +420,7 @@ const TIPOS = {
   cerca: { t: 'Saiu da cerca virtual', d: 'Área: Casa', k: 'cerca', c: 'ci', i: 'M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12zM12 6.5v5' },
   bat: { t: 'Bateria desconectada', d: 'O rastreador está na bateria interna', k: 'bat', c: 'la', i: 'M6 7h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM22 11v2M3 3l18 18' },
   vib: { t: 'Vibração detectada', d: 'Carro desligado, movimento suspeito', k: 'vib', c: 'la', i: 'M2 12h3l2-6 4 12 4-12 2 6h5' },
+  reb: { t: 'Movimento sem ignição', d: 'Possível reboque ou furto', k: 'reb', c: 'la', i: 'M2 12h3l2-6 4 12 4-12 2 6h5' },
   bloq: { t: 'Veículo bloqueado', d: 'Bomba de combustível cortada', k: 'bloq', c: 'la', i: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4' },
   desb: { t: 'Veículo desbloqueado', d: 'Partida liberada', k: 'bloq', c: 'ci', i: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 7.5-2' }
 };
@@ -427,7 +428,7 @@ function alerta(tipo, quando, detalhe) {
   const a = { tipo, quando: quando || Date.now(), detalhe };
   st.alertas.unshift(a); st.alertas = st.alertas.slice(0, 60);
   const def = TIPOS[tipo];
-  if (def && cfg.notif[def.k]) {
+  if (def && (def.k === 'reb' || cfg.notif[def.k])) {
     toast(def.t + (detalhe ? ' · ' + detalhe : ''), def.c);
     if (location.hash !== '#alertas') { st.naoLidos++; }
     try { if (navigator.vibrate) navigator.vibrate(120); } catch (e) {}
@@ -612,7 +613,9 @@ const Traccar = {
   selecionar(id) {
     this.dev = this.devs.find((d) => d.id === id); store.set('veiculo', id);
     Object.assign(st, { vel: 0, ign: false, bat: null, ext: null, sats: null, bloq: false, pendente: null, atual: null, lat: null, lon: null, curso: 0 });
-    st.online = this.dev.status === 'online';
+    st.online = this.dev.status === 'online'; this.semIgn = 0; this.alertouReb = false;
+    const c = store.get('ult', {})[id]; if (c) { st.ign = !!c.ign; st.ext = c.ext; if (c.bat != null) st.bat = c.bat; }
+    this.recuperar(id);
     if (Mapa.mk) { Mapa.mk.remove(); Mapa.mk = null; }
     if (this.pos[id]) this.aplicar(this.pos[id]);
     render();
@@ -642,10 +645,41 @@ const Traccar = {
     if ('sat' in a) st.sats = a.sat;
     if ('blocked' in a) st.bloq = !!a.blocked;
     if (st.pendente === 'bloq' && st.bloq) st.pendente = null;
+    this.guardar(); this.vigiar();
     Mapa.posicionar();
+  },
+  guardar() {
+    if (!this.dev) return;
+    const u = store.get('ult', {}); u[this.dev.id] = { ign: st.ign, ext: st.ext, bat: st.bat }; store.set('ult', u);
+  },
+  /* a posição mais recente nem sempre traz ignição/alimentação (o GT06 manda isso em outro pacote): busca o último valor conhecido nas últimas horas */
+  async recuperar(id) {
+    try {
+      const q = new URLSearchParams({ deviceId: id, from: new Date(Date.now() - 6 * 36e5).toISOString(), to: new Date().toISOString() });
+      const r = await this.api('/api/reports/route?' + q);
+      if (!this.dev || this.dev.id !== id) return;
+      const ult = this.pos[id] && this.pos[id].attributes || {};
+      let ign = 'ignition' in ult ? undefined : null, ext = 'charge' in ult ? undefined : null;
+      for (let i = r.length - 1; i >= 0 && (ign === null || ext === null); i--) {
+        const a = r[i].attributes || {};
+        if (ign === null && 'ignition' in a) ign = !!a.ignition;
+        if (ext === null && 'charge' in a) ext = !!a.charge;
+      }
+      if (ign != null) st.ign = ign;
+      if (ext != null) st.ext = ext;
+      this.guardar(); render();
+    } catch (e) { /* mantém o cache */ }
+  },
+  /* movimento com a ignição desligada por 2 min seguidos: possível reboque ou furto */
+  vigiar() {
+    if (st.vel > 5 && !st.ign) {
+      if (!this.semIgn) this.semIgn = Date.now();
+      else if (!this.alertouReb && Date.now() - this.semIgn > 120000) { this.alertouReb = true; alerta('reb', undefined, this.devs.length > 1 ? this.nomeDe(this.dev.id) : undefined); }
+    } else { this.semIgn = 0; if (st.vel <= 5) this.alertouReb = false; }
   },
   evento(e) {
     const a = e.attributes || {}, q = new Date(e.eventTime).getTime();
+    if (this.dev && e.deviceId === this.dev.id && (e.type === 'ignitionOn' || e.type === 'ignitionOff')) { st.ign = e.type === 'ignitionOn'; this.semIgn = 0; this.guardar(); }
     const qual = this.devs.length > 1 ? this.nomeDe(e.deviceId) : undefined;
     const mapa = { ignitionOn: 'ign_on', ignitionOff: 'ign_off', geofenceExit: 'cerca' };
     if (mapa[e.type]) return alerta(mapa[e.type], q, qual);
