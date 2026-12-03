@@ -187,6 +187,12 @@ async function api(acao, dados = {}) {
   if (!r.ok || d.erro) throw new Error(d.erro || 'Falha na operação (' + r.status + ')');
   return d;
 }
+async function apiAl(acao, dados = {}) {
+  const r = await fetch(SB_URL + '/functions/v1/alertas/admin', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SB_KEY, Authorization: 'Bearer ' + sessao.access_token }, body: JSON.stringify({ acao, ...dados }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || d.erro) throw new Error(d.erro || 'Falha na operação (' + r.status + ')');
+  return d;
+}
 const chk = (res) => { if (res.error) throw new Error(traduzErro(res.error.message)); return res.data; };
 function traduzErro(m) {
   if (/duplicate key.*documento/.test(m)) return 'Já existe um cliente com este CPF/CNPJ.';
@@ -955,6 +961,35 @@ function formAdmin() {
 }
 
 /* ---------- configurações ---------- */
+
+async function carregarAlertas() {
+  const box = $('#pnl-alertas'); if (!box) return;
+  try {
+    const [r, veics] = await Promise.all([apiAl('resumo'), sb.from('veiculos').select('id,placa,marca,modelo,traccar_device_id').not('traccar_device_id', 'is', null).then(chk)]);
+    const url = r.url_evento + r.hook;
+    const cfgTxt = 'event.forward.enable=true\nevent.forward.url=' + url + '\nforward.enable=true\nforward.json=true\nforward.url=' + url;
+    const nomes = Object.fromEntries(veics.map((v) => [v.traccar_device_id, (v.marca + ' ' + v.modelo + ' · ' + (v.placa || '')).trim()]));
+    const rot = Object.fromEntries(r.tipos.map((t) => [t.k, t.rotulo]));
+    box.innerHTML = `
+      <p class="pq" style="margin:0 0 8px"><b>${r.aparelhos}</b> aparelho(s) com notificações ativadas.</p>
+      <label class="campo c12"><span>Linhas para o arquivo de configuração do Traccar</span><textarea id="al-cfg" readonly rows="5" style="font-family:monospace;font-size:12px">${esc(cfgTxt)}</textarea></label>
+      <div class="acoes" style="margin:8px 0 16px"><button class="btn2" id="al-copiar">Copiar linhas</button></div>
+      <h3 style="font-size:14px;margin:0 0 8px">Simular alerta</h3>
+      <div class="busca"><select id="al-v" aria-label="Veículo" style="flex:1 1 220px">${veics.map((v) => `<option value="${v.id}">${esc(nomes[v.traccar_device_id])}</option>`).join('') || '<option value="">Nenhum veículo sincronizado</option>'}</select>
+        <select id="al-t" aria-label="Tipo de alerta">${r.tipos.map((t) => `<option value="${t.k}">${esc(t.rotulo)}</option>`).join('')}</select>
+        <button class="btn2" id="al-go">Enviar</button></div>
+      <h3 style="font-size:14px;margin:16px 0 8px">Últimos alertas</h3>
+      <div class="rolagem"><table class="tab"><tbody>${r.ultimos.map((a) => `<tr><td style="white-space:nowrap">${new Date(a.criado_em).toLocaleString('pt-BR')}</td><td>${esc(nomes[a.device_id] || 'Rastreador ' + a.device_id)}</td><td>${esc(rot[a.tipo] || a.tipo)}</td><td>${a.origem === 'simulado' ? 'simulado' : 'rastreador'}</td><td style="text-align:right">${a.enviados} enviado(s)</td></tr>`).join('') || '<tr><td class="mu">Nenhum alerta ainda.</td></tr>'}</tbody></table></div>`;
+    $('#al-copiar').onclick = () => copiar(cfgTxt);
+    $('#al-go').onclick = (e) => rodar(e.currentTarget, async () => {
+      if (!$('#al-v').value) throw new Error('Escolha um veículo.');
+      const x = await apiAl('simular', { veiculo_id: $('#al-v').value, tipo: $('#al-t').value });
+      toast(x.enviados ? 'Alerta enviado a ' + x.enviados + ' aparelho(s)' : 'Alerta gerado, mas nenhum aparelho recebeu (ninguém ativou as notificações para este veículo)');
+      carregarAlertas();
+    });
+  } catch (e) { box.innerHTML = '<p class="mu pq">Não foi possível carregar: ' + esc(e.message) + '</p>'; }
+}
+
 async function telaConfig() {
   const m = $('#main');
   m.innerHTML = '<div class="cab"><h1>Configurações</h1></div><div class="vazio">Carregando…</div>';
@@ -1042,6 +1077,10 @@ async function telaConfig() {
       </form>
     </div>
   </div>
+  <div class="painel"><h2>Alertas e notificações no celular</h2>
+    <p class="mu pq" style="line-height:1.6;margin:0 0 10px">Os alertas do rastreador (ignição, cerca, corte de bateria, vibração, SOS) chegam ao celular do cliente como notificação, mesmo com o app fechado. Para isso o Traccar precisa avisar o sistema: copie as linhas abaixo para o arquivo de configuração do Traccar. O simulador envia o mesmo alerta que o rastreador enviaria, para conferir como a notificação aparece.</p>
+    <div id="pnl-alertas"><p class="mu pq">Carregando…</p></div>
+  </div>
   <div class="painel"><h2>Modelo do contrato</h2>
     <p class="mu pq" style="line-height:1.6;margin:0 0 10px">Texto das cláusulas. Cada cláusula aparece conforme o que o cliente contratou (sempre, microfone, bloqueio de emergência ou coação). Campos que o sistema preenche: <code>{{empresa_razao}}</code> <code>{{empresa_cnpj}}</code> <code>{{empresa_endereco}}</code> <code>{{cidade_foro}}</code> <code>{{aviso_previo_dias}}</code> <code>{{multa_pct}}</code> <code>{{juros_pct}}</code> <code>{{cliente_nome}}</code> <code>{{cliente_documento}}</code> <code>{{cliente_endereco}}</code> <code>{{cliente_email}}</code> <code>{{cliente_whatsapp}}</code> <code>{{mensalidade}}</code> <code>{{dia_vencimento}}</code> <code>{{dias_bloqueio}}</code> <code>{{veiculos}}</code>. Contratos já assinados não mudam. Peça a um advogado para revisar o texto antes de usar.</p>
     <form class="form" id="fmod"><div class="c12" id="mod-box"></div>
@@ -1056,6 +1095,7 @@ async function telaConfig() {
   $('#cp-wh').onclick = () => copiar(integ.webhook_url);
   $('#cp-zw').onclick = () => copiar(integ.whatsapp_webhook_url);
   $('#cp-zv').onclick = () => copiar(integ.whatsapp_verify);
+  carregarAlertas();
   $('#femp').onsubmit = (e) => {
     e.preventDefault();
     const v = Object.fromEntries(new FormData(e.target)), num = (x) => Number(String(x || '').replace(',', '.'));

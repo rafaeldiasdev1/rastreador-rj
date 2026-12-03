@@ -330,6 +330,8 @@ nav.barra.esconde{display:none}
 <section class="tela" id="t-alertas" aria-label="Alertas">
   <div class="cab"><h1>Alertas</h1></div>
   <div class="lista" id="a-lista" style="padding-top:0"></div>
+  <div class="sec">NOTIFICAÇÕES NO CELULAR</div>
+  <div class="bloco" id="a-push"></div>
   <div class="sec">NOTIFICAR QUANDO</div>
   <div class="bloco" id="a-opcoes"></div>
 </section>
@@ -606,6 +608,7 @@ const Traccar = {
     const salvo = store.get('veiculo', null);
     this.selecionar((this.devs.find((d) => d.id === salvo) || this.devs[0]).id);
     this.conectarWs();
+    Push.sincronizar();
   },
   frota() {
     return this.devs.map((d) => { const a = d.attributes || {}; return { id: d.id, nome: a.marca ? (a.marca + ' ' + a.modelo).toUpperCase() : d.name, sub: [a.placa, a.cor, a.ano].filter(Boolean).join(' · '), online: d.status === 'online', tipo: tipoDe(d), cor: a.cor }; });
@@ -982,6 +985,80 @@ function render() {
   if (location.hash === '#alertas') renderAlertas();
 }
 
+
+/* ============ notificações push (avisam com o app fechado) ============ */
+const PUSH_URL = 'https://xpafmvjlwgmhmvhfsqrg.supabase.co/functions/v1/alertas/push';
+const Push = {
+  msg: '',
+  ios() { return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); },
+  instalado() { return window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; },
+  suporta() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && location.protocol === 'https:'; },
+  async chamar(corpo) {
+    const r = await fetch(PUSH_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.erro) throw new Error(d.erro || 'Falha de comunicação.');
+    return d;
+  },
+  async sub() { try { const reg = await navigator.serviceWorker.ready; return await reg.pushManager.getSubscription(); } catch (e) { return null; } },
+  b64(s) { const p = '='.repeat((4 - s.length % 4) % 4), b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, (c) => c.charCodeAt(0)); },
+  // prova ao servidor quem é o cliente usando um token curto do Traccar (vale 2 minutos)
+  async token() {
+    const exp = new Date(Date.now() + 120000).toISOString();
+    return String(await Traccar.api('/api/session/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'text/plain' }, body: new URLSearchParams({ expiration: exp }) })).trim();
+  },
+  async registrar(s) {
+    const j = s.toJSON();
+    await this.chamar({ acao: 'inscrever', sub: j, token: await this.token(), prefs: cfg.notif, ua: navigator.userAgent });
+  },
+  async ativar() {
+    this.msg = '';
+    try {
+      if (cfg.demo) throw new Error('Entre com sua conta (fora do modo demonstração) para ativar.');
+      if (!this.suporta()) throw new Error(this.ios() ? 'No iPhone, instale o app na Tela de Início primeiro.' : 'Este navegador não permite notificações.');
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') throw new Error('Permissão negada. Libere as notificações nos ajustes do aparelho.');
+      const reg = await navigator.serviceWorker.ready;
+      let s = await reg.pushManager.getSubscription();
+      if (!s) { const k = (await (await fetch(PUSH_URL)).json()).chave; s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: this.b64(k) }); }
+      await this.registrar(s);
+      await this.chamar({ acao: 'teste', endpoint: s.endpoint });
+      toast('Notificações ativadas');
+    } catch (e) { this.msg = e.message; }
+    renderAlertas();
+  },
+  async desativar() {
+    const s = await this.sub();
+    if (s) { try { await this.chamar({ acao: 'remover', endpoint: s.endpoint }); } catch (e) {} await s.unsubscribe().catch(() => {}); }
+    this.msg = ''; toast('Notificações desativadas'); renderAlertas();
+  },
+  async testar() {
+    try { const s = await this.sub(); if (!s) throw new Error('Ative primeiro.'); await this.chamar({ acao: 'teste', endpoint: s.endpoint }); this.msg = ''; toast('Teste enviado'); }
+    catch (e) { this.msg = e.message; renderAlertas(); }
+  },
+  // ao entrar no app: renova os veículos da conta e as preferências, sem incomodar
+  async sincronizar() {
+    try { if (!this.suporta() || Notification.permission !== 'granted' || cfg.demo) return; const s = await this.sub(); if (s) await this.registrar(s); } catch (e) {}
+  },
+  async prefs() { try { const s = await this.sub(); if (s) await this.chamar({ acao: 'prefs', endpoint: s.endpoint, prefs: cfg.notif }); } catch (e) {} },
+  async desenhar() {
+    const el = $('a-push'); if (!el) return;
+    let corpo = '';
+    const nota = (t) => '<div class="linha" style="font-size:13px;color:var(--mu);padding:10px 14px;min-height:0">' + esc(t) + '</div>';
+    if (!this.suporta()) {
+      corpo = nota(this.ios() && !this.instalado() ? 'No iPhone, toque em Compartilhar e em "Adicionar à Tela de Início". Abra o app por lá e ative as notificações.' : 'Este navegador não permite notificações. Use o app instalado no celular.');
+    } else {
+      const ativo = Notification.permission === 'granted' && !!(await this.sub());
+      if (ativo) corpo = '<div class="linha">Notificações ativadas<button class="btn2" id="push-off" style="height:36px;width:auto;padding:0 14px;font-size:13px">Desativar</button></div><div class="linha">Enviar notificação de teste<button class="btn2" id="push-teste" style="height:36px;width:auto;padding:0 14px;font-size:13px">Testar</button></div>';
+      else if (Notification.permission === 'denied') corpo = nota('As notificações estão bloqueadas neste aparelho. Libere nos ajustes do navegador ou do app.');
+      else corpo = '<div class="linha">Receber alertas com o app fechado<button class="btn2" id="push-on" style="height:36px;width:auto;padding:0 14px;font-size:13px">Ativar</button></div>';
+    }
+    if (this.msg) corpo += nota(this.msg);
+    el.innerHTML = corpo;
+    const on = $('push-on'), off = $('push-off'), te = $('push-teste');
+    if (on) on.onclick = () => this.ativar(); if (off) off.onclick = () => this.desativar(); if (te) te.onclick = () => this.testar();
+  }
+};
+
 function renderAlertas() {
   st.naoLidos = 0;
   const l = $('a-lista');
@@ -992,10 +1069,11 @@ function renderAlertas() {
   const nomes = [['ign', 'Carro ligado ou desligado'], ['cerca', 'Saiu da cerca virtual'], ['bat', 'Bateria desconectada'], ['vib', 'Vibração com carro desligado'], ['bloq', 'Bloqueio e desbloqueio']];
   $('a-opcoes').innerHTML = nomes.map(([k, n]) => '<div class="linha">' + n + '<button class="sw" role="switch" data-k="' + k + '" aria-checked="' + !!cfg.notif[k] + '" aria-label="' + n + '"></button></div>').join('');
   $('p-ponto').classList.remove('on');
+  Push.desenhar();
 }
 $('a-opcoes').addEventListener('click', (e) => {
   const k = e.target.dataset && e.target.dataset.k; if (!k) return;
-  cfg.notif[k] = !cfg.notif[k]; store.set('notif', cfg.notif); renderAlertas();
+  cfg.notif[k] = !cfg.notif[k]; store.set('notif', cfg.notif); renderAlertas(); Push.prefs();
 });
 
 let histAtual = [];
