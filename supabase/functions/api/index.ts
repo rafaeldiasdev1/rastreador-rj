@@ -4,8 +4,14 @@
 //   POST /api/pre-cadastro  interessados se cadastram pelo app (pública, com limites)
 //   POST /api/rotina      rotina diária: gera cobranças, lembra, bloqueia (chamada pelo agendador)
 //   POST /api/webhook-mp  avisos de pagamento do Mercado Pago
+//   GET|POST /api/whatsapp  mensagens recebidas no WhatsApp (bloqueio de emergência por palavra secreta)
+//   POST /api/emergencia  bloqueio de emergência pela página pública
+//   POST /api/contrato    página pública do cliente (ver e assinar contrato, definir palavras)
+//   POST /api/emergencia-tick  reenvio automático do bloqueio (chamado a cada minuto pelo agendador)
 // Integrações ligam sozinhas quando os segredos existem. Sem eles, tudo roda em modo "simulado".
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { criarEmergencia } from "./emergencia.ts";
+import { criarContrato, EMPRESA_PADRAO, MODELO_PADRAO } from "./contrato.ts";
 
 const URL_SB = Deno.env.get("SUPABASE_URL")!;
 const db = createClient(URL_SB, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -507,6 +513,9 @@ async function acaoAdmin(req: Request) {
         traccar: traccarOn(), mercadopago: mpOn(), mp_assinatura: !!env("MP_WEBHOOK_SECRET"),
         email: !!(env("RESEND_API_KEY") && env("EMAIL_REMETENTE")), whatsapp: !!(env("WHATSAPP_TOKEN") && env("WHATSAPP_PHONE_ID")),
         webhook_url: `${URL_SB}/functions/v1/api/webhook-mp`, hoje: hojeSP(),
+        whatsapp_webhook_url: `${URL_SB}/functions/v1/api/whatsapp`, whatsapp_assinatura: !!env("WHATSAPP_APP_SECRET"),
+        whatsapp_verify: (await db.from("segredos_internos").select("valor").eq("chave", "whatsapp_verify").maybeSingle()).data?.valor || "",
+        pedidos_abertos: (await db.from("emergencia_pedidos").select("id", { count: "exact", head: true }).eq("status", "aberto")).count || 0,
       });
     case "sincronizar":
       return json(await sincronizar(b.cliente_id, b.senha));
@@ -551,6 +560,8 @@ async function acaoAdmin(req: Request) {
     }
     case "excluir_cliente": {
       const c = await cliente(b.cliente_id);
+      const { count: assinados } = await db.from("contratos").select("id", { count: "exact", head: true }).eq("cliente_id", c.id).eq("status", "assinado");
+      if (assinados) throw new Error("Este cliente tem contrato assinado, que precisa ser guardado. Em vez de excluir, edite o cliente e marque como Cancelado.");
       if (traccarOn()) {
         const { data: vs } = await db.from("veiculos").select("traccar_device_id").eq("cliente_id", c.id);
         for (const v of vs || []) if (v.traccar_device_id) await traccar(`/api/devices/${v.traccar_device_id}`, { method: "DELETE" }).catch(() => null);
@@ -643,12 +654,39 @@ async function acaoAdmin(req: Request) {
       await registrar(null, "admin", `Administrador ${a.nome || b.user_id} removido`, autor);
       return json({ ok: true });
     }
+    // ---- bloqueio de emergência ----
+    case "emergencia_status":
+      return json({ ok: true, ...(await emerg.statusCliente(b.cliente_id)) });
+    case "emergencia_link": {
+      if (b.limpar) await emerg.remover(b.cliente_id);
+      return json(await contratos.linkPalavras(b.cliente_id, autor, cfg, !!b.enviar));
+    }
+    case "emergencia_encerrar":
+      await emerg.cancelarPedido(b.id, autor);
+      return json({ ok: true });
+    // ---- contratos ----
+    case "contrato_modelo":
+      return json({ ok: true, modelo: cfg.contrato_modelo?.clausulas?.length ? cfg.contrato_modelo : MODELO_PADRAO, padrao: MODELO_PADRAO, empresa: { ...EMPRESA_PADRAO, ...(cfg.empresa_contrato || {}) } });
+    case "contrato_previa":
+      return json({ ok: true, ...(await contratos.previa(b, cfg)) });
+    case "contrato_criar":
+      return json(await contratos.criar(b, autor, cfg));
+    case "contrato_reenviar":
+      return json(await contratos.reenviar(b.contrato_id, autor, cfg, !!b.enviar));
+    case "contrato_cancelar":
+      await contratos.cancelar(b.contrato_id, autor);
+      return json({ ok: true });
+    case "contrato_pdf":
+      return json({ ok: true, url: await contratos.urlPdf(b.contrato_id) });
     case "rodar_rotina":
       return json({ ok: true, relatorio: await rotina() });
     default:
       return json({ erro: "Ação desconhecida." }, 400);
   }
 }
+
+const emerg = criarEmergencia({ db, env, json, traccarOn, traccar, registrar, config, URL_SB });
+const contratos = criarContrato({ db, env, json, traccarOn, traccar, registrar, config, URL_SB }, emerg);
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -657,6 +695,14 @@ Deno.serve(async (req) => {
     if (rota === "admin") return await acaoAdmin(req);
     if (rota === "webhook-mp") return await webhookMP(req);
     if (rota === "pre-cadastro") return await preCadastro(req);
+    if (rota === "whatsapp") return await emerg.whatsapp(req);
+    if (rota === "emergencia") return await emerg.pagina(req);
+    if (rota === "contrato") return await contratos.publico(req);
+    if (rota === "emergencia-tick") {
+      const { data } = await db.from("segredos_internos").select("valor").eq("chave", "cron").single();
+      if (!data || req.headers.get("x-cron-secret") !== data.valor) return json({ erro: "não autorizado" }, 401);
+      return json({ ok: true, ...(await emerg.tick()) });
+    }
     if (rota === "oferta") return json({ ok: true, oferta: ofertaDe(await config()) });
     if (rota === "rotina") {
       const { data } = await db.from("segredos_internos").select("valor").eq("chave", "cron").single();
