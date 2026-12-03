@@ -198,9 +198,11 @@ export function criarPush(c: Ctx) {
         if ((avisar === "saida" && tipo === "cerca_in") || (avisar === "entrada" && tipo === "cerca")) tipo = null;
       }
       if (tipo) await f(dev, tipo, q, { evento: e.type, alarme: e.attributes?.alarm || p.attributes?.alarm }, extra);
-    } else if (b.deviceId && b.attributes) {
-      // aviso de posição: serve de rede de segurança (o GT06 às vezes manda o corte só como atributo)
-      const dev = Number(b.deviceId), a = b.attributes, q = quandoDe(b);
+    } else if ((b.position || b).deviceId && (b.position || b).attributes) {
+      // aviso de posição (Traccar 6 com forward.type=json manda {position, device}): rede de segurança,
+      // porque o GT06 às vezes manda o corte só como atributo
+      const pos = b.position || b;
+      const dev = Number(pos.deviceId), a = pos.attributes, q = quandoDe(pos);
       const tipo = classificarAlarme(a.alarm);
       if (tipo) await f(dev, tipo, q, { alarme: a.alarm, origem_pos: true });
       if (typeof a.charge === "boolean") {

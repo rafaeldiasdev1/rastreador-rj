@@ -967,7 +967,7 @@ async function carregarAlertas() {
   try {
     const [r, veics] = await Promise.all([apiAl('resumo'), sb.from('veiculos').select('id,placa,marca,modelo,traccar_device_id').not('traccar_device_id', 'is', null).then(chk)]);
     const url = r.url_evento + r.hook;
-    const cfgTxt = 'event.forward.enable=true\nevent.forward.url=' + url + '\nforward.enable=true\nforward.json=true\nforward.url=' + url;
+    const cfgTxt = 'event.forward.enable=true\nevent.forward.url=' + url + '\nforward.enable=true\nforward.type=json\nforward.url=' + url;
     const nomes = Object.fromEntries(veics.map((v) => [v.traccar_device_id, (v.marca + ' ' + v.modelo + ' · ' + (v.placa || '')).trim()]));
     const rot = Object.fromEntries(r.tipos.map((t) => [t.k, t.rotulo]));
     box.innerHTML = `
