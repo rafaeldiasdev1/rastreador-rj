@@ -711,7 +711,7 @@ const Traccar = {
       this.api('/api/reports/trips?' + q(de, ate)),
       this.api('/api/reports/stops?' + q(antes, ate)).catch(() => [])
     ]);
-    const viagens = tr.map((t) => ({ tipo: 'viagem', inicio: new Date(t.startTime).getTime(), fim: new Date(t.endTime).getTime(), dist: (t.distance || 0) / 1000, max: Math.round((t.maxSpeed || 0) * 1.852), rota: (t.startAddress || 'Início') + ' → ' + (t.endAddress || 'Fim') }));
+    const viagens = tr.map((t) => ({ tipo: 'viagem', inicio: new Date(t.startTime).getTime(), fim: new Date(t.endTime).getTime(), dist: (t.distance || 0) / 1000, max: Math.round((t.maxSpeed || 0) * 1.852), rota: (t.startAddress || 'Início') + ' → ' + (t.endAddress || 'Fim'), sa: t.startAddress || '', ea: t.endAddress || '', slat: t.startLat, slon: t.startLon, elat: t.endLat, elon: t.endLon }));
     /* o servidor às vezes devolve máx. 0: calcula pelas posições da viagem */
     await Promise.all(viagens.filter((v) => !v.max).slice(0, 25).map(async (v) => {
       try {
@@ -723,7 +723,7 @@ const Traccar = {
     const paradas = pa.map((t) => {
       const inicio = new Date(t.startTime).getTime(), fim = new Date(t.endTime).getTime();
       const noite = new Date(inicio).toDateString() !== new Date(fim).toDateString() && fim - inicio >= 4 * 36e5;
-      return { tipo: noite ? 'pernoite' : 'parada', inicio, fim, local: t.address || 'Local sem endereço', aberto: agora - fim < 15 * 6e4 };
+      return { tipo: noite ? 'pernoite' : 'parada', inicio, fim, local: t.address || 'Local sem endereço', semEnd: !t.address, lat: t.latitude, lon: t.longitude, aberto: agora - fim < 15 * 6e4 };
     });
     const ref = (x) => x.tipo === 'pernoite' ? x.fim : x.inicio;
     const ini = de.getTime(), fimJ = ate.getTime();
@@ -837,7 +837,7 @@ const Traj = {
     else { mostra('tj-live', false); mostra('tj-ctrl', false); mostra('tj-seguir', false); mostra('tj-nums', false); this.montarLocal(v, t); }
   },
   montarLocal(v, t) {
-    const c = GEO.lugar[v.lk] || GEO.lugar.casa;
+    const c = (v.lat != null && v.lon != null) ? [v.lat, v.lon] : (GEO.lugar[v.lk] || GEO.lugar.casa);
     const ic = L.divIcon({ className: '', html: '<div class="pulso"></div>', iconSize: [22, 22], iconAnchor: [11, 11] });
     L.marker(c, { icon: ic }).addTo(this.grupo);
     setTimeout(() => this.mapa.setView(c, 17), 80);
@@ -986,6 +986,48 @@ function render() {
 }
 
 
+
+/* ============ endereço pela posição (quando o servidor não traz) ============ */
+const Endereco = {
+  cache: store.get('geo', {}), fila: Promise.resolve(), n: 0,
+  chave(la, lo) { return (+la).toFixed(4) + ',' + (+lo).toFixed(4); },
+  formatar(a) {
+    const rua = a.road || a.pedestrian || a.residential || a.footway || '';
+    const bairro = a.suburb || a.neighbourhood || a.quarter || '';
+    const cidade = a.city || a.town || a.municipality || a.village || '';
+    return [[rua, a.house_number].filter(Boolean).join(', '), bairro, cidade].filter(Boolean).join(' · ');
+  },
+  async buscar(la, lo) {
+    const k = this.chave(la, lo);
+    if (this.cache[k]) return this.cache[k];
+    const r = await fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=pt-BR&lat=' + la + '&lon=' + lo);
+    if (!r.ok) throw new Error('geo');
+    const d = await r.json(); const t = d && d.address ? this.formatar(d.address) : '';
+    if (t) { this.cache[k] = t; const ks = Object.keys(this.cache); if (ks.length > 400) delete this.cache[ks[0]]; store.set('geo', this.cache); }
+    return t;
+  },
+  // uma consulta por vez e com pausa, como pede o serviço gratuito
+  pedir(la, lo) {
+    const k = this.chave(la, lo);
+    if (this.cache[k]) return Promise.resolve(this.cache[k]);
+    const p = this.fila.then(async () => { try { const t = await this.buscar(la, lo); await new Promise((ok) => setTimeout(ok, 1100)); return t; } catch (e) { await new Promise((ok) => setTimeout(ok, 1100)); return ''; } });
+    this.fila = p; return p;
+  },
+  async preencher(lista, desenhar) {
+    let feitas = 0;
+    for (let i = 0; i < lista.length && feitas < 20; i++) {
+      const v = lista[i]; if (lista !== histAtual) return;
+      if (v.tipo !== 'viagem' && v.semEnd && v.lat != null) {
+        const sem = !this.cache[this.chave(v.lat, v.lon)]; const t = await this.pedir(v.lat, v.lon); if (sem) feitas++;
+        if (t) { v.local = t; v.semEnd = false; desenhar(i); }
+      } else if (v.tipo === 'viagem' && (!v.sa || !v.ea) && v.slat != null && v.elat != null) {
+        const a = v.sa || await this.pedir(v.slat, v.slon), b = v.ea || await this.pedir(v.elat, v.elon); feitas++;
+        if (a || b) { v.rota = (a || 'Início') + ' → ' + (b || 'Fim'); desenhar(i); }
+      }
+    }
+  }
+};
+
 /* ============ notificações push (avisam com o app fechado) ============ */
 const PUSH_URL = 'https://xpafmvjlwgmhmvhfsqrg.supabase.co/functions/v1/alertas/push';
 const Push = {
@@ -1119,6 +1161,10 @@ async function renderHistorico() {
     html += '<button type="button" class="item ir" data-i="' + n + '">' + tempoCol + '<span class="ic ' + (v.excesso ? 'la' : c) + '">' + svg(ic) + '</span><span class="tx">' + corpo + '</span><svg class="seta" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>';
   });
   l.innerHTML = html || '<div class="vazio">Nenhuma viagem neste período.</div>';
+  Endereco.preencher(vs, (i) => {
+    const v = vs[i], el = document.querySelector('#h-lista [data-i="' + i + '"] .tx span');
+    if (el) el.textContent = v.tipo === 'viagem' ? v.rota : v.local;
+  });
 }
 $('h-lista').addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); if (b && histAtual[b.dataset.i]) Traj.abrir(histAtual[b.dataset.i]); });
 document.querySelectorAll('.filtros button').forEach((b) => b.addEventListener('click', () => {
