@@ -443,7 +443,7 @@ async function telaCliente(id) {
     <div><small>Mensalidade</small>${brl(c.valor_mensal)} · vence todo dia ${c.dia_vencimento}</div><div><small>Login do app</small>${esc(c.login_app || c.email)}</div><div><small>Cliente desde</small>${dataBR(c.created_at)}</div>
     ${c.observacoes ? `<div style="grid-column:1/-1"><small>Observações</small>${esc(c.observacoes)}</div>` : ''}
   </div></div>
-  <div class="abas" role="tablist"><button class="ativo" data-a="veiculos">Veículos (${veics.length})</button><button data-a="os">OS e visitas (${oss.length})</button><button data-a="cobrancas">Cobranças (${cobs.length})</button><button data-a="mensagens">Mensagens</button><button data-a="historico">Histórico</button></div>
+  <div class="abas" role="tablist"><button class="ativo" data-a="veiculos">Veículos (${veics.length})</button><button data-a="os">OS e visitas (${oss.length})</button><button data-a="cobrancas">Cobranças (${cobs.length})</button><button data-a="mensagens">Mensagens</button><button data-a="historico">Histórico</button><button data-a="contratos">Contratos e emergência</button></div>
   <div id="aba"></div>
   <div style="margin-top:28px;text-align:right"><button class="btn2 btn-vm mini" id="b-excluir">Excluir cliente</button></div>`;
   $('#b-edit').onclick = async () => formCliente(chk(await sb.from('clientes').select('*').eq('id', id).single()));
@@ -457,11 +457,13 @@ async function telaCliente(id) {
     cobrancas: () => `<div class="painel" style="padding:4px 8px">${cobs.length ? `<div class="rolagem"><table class="tab"><thead><tr><th>Referência</th><th>Vencimento</th><th>Valor</th><th>Situação</th><th>Pagamento</th><th></th></tr></thead><tbody>${cobs.map((x) => linhaCobranca(x)).join('')}</tbody></table></div>` : '<div class="vazio">Nenhuma cobrança ainda. Elas são geradas automaticamente perto do vencimento.</div>'}</div><button class="btn" id="b-gerar-c">Gerar cobrança agora</button>`,
     os: () => `<div class="painel" style="padding:4px 8px">${oss.length ? `<div class="rolagem"><table class="tab"><thead><tr><th>Nº</th><th>Tipo</th><th>Visita</th><th>Endereço</th><th>Veículo</th><th>Técnico</th><th>Situação</th></tr></thead><tbody>${oss.map((o) => `<tr class="click" data-os="${o.id}"><td><b>${o.numero}</b></td><td>${esc(TIPOS_OS[o.tipo] || o.tipo)}${o.descricao_servico ? `<div class="mu pq" style="max-width:220px">${esc(o.descricao_servico)}</div>` : ''}</td><td style="white-space:nowrap">${quandoOS(o)}</td><td class="pq">${esc(o.endereco_visita || '—')}</td><td>${o.veiculos ? esc(o.veiculos.placa || o.veiculos.modelo) : '—'}</td><td>${esc(o.instaladores?.nome || '—')}</td><td>${badgeOS(o)}${o.concluida_em ? `<div class="mu pq">${dataBR(o.concluida_em)}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="vazio">Nenhuma ordem de serviço para este cliente.</div>'}</div><button class="btn" id="b-nova-os-c">+ Nova OS para este cliente</button>`,
     mensagens: () => `<div class="painel" style="padding:4px 8px">${msgs.length ? `<div class="rolagem"><table class="tab"><thead><tr><th>Quando</th><th>Canal</th><th>Tipo</th><th>Status</th><th>Detalhe</th></tr></thead><tbody>${msgs.map((x) => linhaMsg(x)).join('')}</tbody></table></div>` : '<div class="vazio">Nenhuma mensagem enviada.</div>'}</div>`,
+    contratos: () => '<div class="vazio">Carregando…</div>',
     historico: () => `<div class="painel" style="padding:4px 8px">${hist.length ? `<div class="rolagem"><table class="tab"><tbody>${hist.map((x) => `<tr><td class="mu pq" style="white-space:nowrap">${dataHora(x.created_at)}</td><td>${esc(x.detalhe)}</td><td class="mu pq">${esc(x.autor || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="vazio">Sem histórico.</div>'}</div>`,
   };
   const abrirAba = (k) => {
     $$('.abas button').forEach((b) => b.classList.toggle('ativo', b.dataset.a === k));
     $('#aba').innerHTML = abas[k]();
+    if (k === 'contratos') abaContratos(c, veics, oss);
     if (k === 'os') { $('#b-nova-os-c').onclick = () => formOS(null, { cliente_id: id }); $$('#aba [data-os]').forEach((tr) => tr.onclick = () => formOS(oss.find((o) => o.id === tr.dataset.os))); }
     if (k === 'veiculos') { $('#b-novo-v').onclick = () => formVeiculo(c); $$('[data-v]').forEach((b) => b.onclick = () => formVeiculo(c, veics.find((v) => v.id === b.dataset.v))); }
     if (k === 'cobrancas') { $('#b-gerar-c').onclick = (e) => rodar(e.currentTarget, async () => { const r = await api('gerar_cobranca', { cliente_id: id }); toast(r.cobranca?.erro_geracao ? 'Cobrança criada, mas: ' + r.cobranca.erro_geracao : 'Cobrança gerada e enviada.', !!r.cobranca?.erro_geracao); telaCliente(id).then(() => abrirAba('cobrancas')); }); ligarAcoesCobranca($('#aba'), () => telaCliente(id).then(() => abrirAba('cobrancas'))); }
@@ -469,6 +471,79 @@ async function telaCliente(id) {
   $$('.abas button').forEach((b) => b.onclick = () => abrirAba(b.dataset.a));
   abrirAba('veiculos');
 }
+
+/* ---------- contratos e bloqueio de emergência (aba do cliente) ---------- */
+function mostrarLink(titulo, r) {
+  const env = r.enviado ? '<p class="mu pq" style="margin:0 0 10px">Envio: e-mail ' + (r.enviado.email ? '✓' : '✗') + ' · WhatsApp ' + (r.enviado.whatsapp ? '✓' : '✗ (precisa do modelo aprovado)') + '</p>' : '';
+  const m = modal('<div class="cab"><h1 style="font-size:17px">' + esc(titulo) + '</h1><button class="btn2 mini" data-x aria-label="Fechar">✕</button></div>' + env + '<p class="mu pq" style="margin:0 0 8px">Link individual, vale 7 dias e só pode ser usado uma vez:</p><div style="display:flex;gap:8px;align-items:center"><code style="flex:1;word-break:break-all">' + esc(r.link) + '</code><button class="btn2 mini" id="cp-lk">Copiar</button></div>');
+  $('[data-x]', m).onclick = fecharModal; $('#cp-lk', m).onclick = () => copiar(r.link);
+}
+const ST_CT = { pendente: ['Aguardando assinatura', 'b-la'], assinado: ['Assinado', 'b-ok'], cancelado: ['Cancelado', 'b-mu'] };
+function opcoesCt(o) { o = o || {}; return [o.escuta ? 'Microfone' : '', o.emergencia ? 'Bloqueio de emergência' : '', o.coacao ? 'Palavra de coação' : ''].filter(Boolean).join(' · ') || 'Contrato padrão'; }
+async function abaContratos(c, veics, oss) {
+  const box = $('#aba');
+  let cts, ped, cl, st;
+  try {
+    [cts, ped, cl, st] = await Promise.all([
+      sb.from('contratos').select('id,status,opcoes,criado_em,assinado_em,assinante_nome,modelo_versao,os_id').eq('cliente_id', c.id).order('criado_em', { ascending: false }).then(chk),
+      sb.from('emergencia_pedidos').select('*').eq('cliente_id', c.id).order('created_at', { ascending: false }).limit(30).then(chk),
+      sb.from('clientes').select('emergencia_ativa,coacao_ativa,escuta_liberada').eq('id', c.id).single().then(chk),
+      api('emergencia_status', { cliente_id: c.id }),
+    ]);
+  } catch (e) { box.innerHTML = '<div class="vazio">' + esc(e.message) + '</div>'; return; }
+  const sn = (v) => v ? '<span class="badge b-ok">Sim</span>' : '<span class="badge b-mu">Não</span>';
+  const resPed = (x) => x.coacao ? '<span class="badge b-vm">COAÇÃO</span>' : x.resultado === 'palavra_correta' ? '<span class="badge b-ok">Palavra correta</span>' : '<span class="badge b-mu">Falha (' + esc(String(x.resultado || '').replace('falha_', '')) + ')</span>';
+  box.innerHTML = `<div class="painel"><div class="cab" style="margin-bottom:8px"><h2 style="margin:0">Contratos</h2><button class="btn" id="b-novo-ct">Novo contrato</button></div>
+    ${cts.length ? `<div class="rolagem"><table class="tab"><thead><tr><th>Criado</th><th>Situação</th><th>Inclui</th><th>Assinatura</th><th></th></tr></thead><tbody>${cts.map((x) => { const s2 = ST_CT[x.status] || [x.status, 'b-mu']; return `<tr><td class="pq" style="white-space:nowrap">${dataHora(x.criado_em)}</td><td><span class="badge ${s2[1]}">${s2[0]}</span></td><td class="pq">${esc(opcoesCt(x.opcoes))}</td><td class="pq">${x.assinado_em ? dataHora(x.assinado_em) + '<br>' + esc(x.assinante_nome || '') : '—'}</td><td><div class="acoes" style="flex-wrap:nowrap">${x.status === 'assinado' ? `<button class="btn2 mini" data-ct-pdf="${x.id}">PDF</button>` : ''}${x.status === 'pendente' ? `<button class="btn2 mini" data-ct-link="${x.id}">Novo link</button><button class="btn2 mini btn-vm" data-ct-canc="${x.id}">Cancelar</button>` : ''}</div></td></tr>`; }).join('')}</tbody></table></div>` : '<div class="vazio">Nenhum contrato ainda. O contrato assinado fica guardado aqui com o PDF, a assinatura e o registro de data, IP e aparelho.</div>'}
+  </div>
+  <div class="painel"><div class="cab" style="margin-bottom:8px"><h2 style="margin:0">Bloqueio de emergência</h2>${cl.emergencia_ativa ? '<button class="btn2" id="b-pal">Link para o cliente definir a palavra</button>' : ''}</div>
+    <div class="det"><div><small>Contratado</small>${sn(cl.emergencia_ativa)}</div><div><small>Palavra de coação</small>${sn(cl.coacao_ativa)}</div><div><small>Microfone (escuta)</small>${sn(cl.escuta_liberada)}</div>
+    ${cl.emergencia_ativa ? `<div><small>Palavra secreta definida</small>${sn(st.tem_palavra)}</div>${cl.coacao_ativa ? `<div><small>Palavra de coação definida</small>${sn(st.tem_coacao)}</div>` : ''}${st.atualizado_em ? `<div><small>Última definição</small>${dataHora(st.atualizado_em)}</div>` : ''}${st.travado_ate && new Date(st.travado_ate) > new Date() ? `<div><small>Travado até</small><span class="badge b-la">${dataHora(st.travado_ate)}</span></div>` : ''}` : ''}</div>
+    <p class="mu pq" style="line-height:1.6;margin:12px 0 0">${cl.emergencia_ativa ? 'As palavras ficam guardadas de forma criptografada: nem você nem o sistema conseguem ler. Se o cliente esquecer, gere um novo link para ele definir de novo.' : 'O bloqueio de emergência é ativado quando o cliente assina um contrato que inclui essa opção.'}</p>
+    ${ped.length ? `<div class="rolagem" style="margin-top:10px"><table class="tab"><thead><tr><th>Quando</th><th>Canal</th><th>Placa</th><th>Resultado</th><th>Situação</th><th></th></tr></thead><tbody>${ped.map((x) => `<tr${x.coacao ? ' style="background:rgba(255,107,107,.1)"' : ''}><td class="pq" style="white-space:nowrap">${dataHora(x.created_at)}</td><td class="pq">${x.canal === 'whatsapp' ? 'WhatsApp' : 'Site'}</td><td>${esc(x.placa)}</td><td>${resPed(x)}</td><td class="pq">${esc(x.status)}${x.detalhe ? '<div class="mu">' + esc(x.detalhe) + '</div>' : ''}</td><td>${x.status === 'aberto' ? `<button class="btn2 mini" data-ped-enc="${x.id}">Encerrar</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  </div>`;
+  $('#b-novo-ct').onclick = () => formContrato(c, veics, oss, () => abaContratos(c, veics, oss));
+  if ($('#b-pal')) $('#b-pal').onclick = () => {
+    const m = modal('<div class="cab"><h1 style="font-size:17px">Palavra de emergência</h1><button class="btn2 mini" data-x aria-label="Fechar">✕</button></div><p class="mu" style="line-height:1.6;margin:0 0 12px">Gera um link para o próprio cliente escolher a palavra. Você não vê a palavra.</p><label class="chk"><input type="checkbox" id="pl-env" checked> Enviar o link por e-mail e WhatsApp</label>' + (st.tem_palavra ? '<label class="chk"><input type="checkbox" id="pl-lim"> Apagar a palavra atual agora (cliente perdeu o controle dela)</label>' : '') + '<div class="acoes" style="justify-content:flex-end;margin-top:14px"><button class="btn2" data-x>Cancelar</button><button class="btn" id="pl-go">Gerar link</button></div>', true);
+    $$('[data-x]', m).forEach((b) => b.onclick = fecharModal);
+    $('#pl-go', m).onclick = (e) => rodar(e.currentTarget, async () => { const r = await api('emergencia_link', { cliente_id: c.id, enviar: $('#pl-env', m).checked, limpar: !!($('#pl-lim', m) && $('#pl-lim', m).checked) }); fecharModal(); mostrarLink('Link para definir a palavra', r); abaContratos(c, veics, oss); });
+  };
+  $$('[data-ped-enc]', box).forEach((b) => b.onclick = () => rodar(b, async () => { await api('emergencia_encerrar', { id: b.dataset.pedEnc }); toast('Pedido encerrado.'); abaContratos(c, veics, oss); }));
+  $$('[data-ct-pdf]', box).forEach((b) => b.onclick = () => rodar(b, async () => { const r = await api('contrato_pdf', { contrato_id: b.dataset.ctPdf }); window.open(r.url, '_blank', 'noopener'); }));
+  $$('[data-ct-link]', box).forEach((b) => b.onclick = () => rodar(b, async () => { const r = await api('contrato_reenviar', { contrato_id: b.dataset.ctLink, enviar: await confirmar('Enviar o link ao cliente?', 'Enviar por e-mail e WhatsApp agora? Se escolher "Cancelar", o link só é mostrado aqui.', 'Enviar') }); mostrarLink('Novo link do contrato', r); }));
+  $$('[data-ct-canc]', box).forEach((b) => b.onclick = async () => { if (await confirmar('Cancelar este contrato?', 'O link deixa de funcionar. Você pode gerar outro contrato depois.', 'Cancelar contrato', true)) rodar(null, async () => { await api('contrato_cancelar', { contrato_id: b.dataset.ctCanc }); toast('Contrato cancelado.'); abaContratos(c, veics, oss); }); });
+}
+function formContrato(c, veics, oss, depois) {
+  const ativos = veics.filter((v) => v.ativo);
+  const m = modal(`<div class="cab"><h1 style="font-size:18px">Novo contrato</h1><button class="btn2 mini" data-x aria-label="Fechar">✕</button></div>
+  <form class="form" id="fct" novalidate>
+    <div class="sec c12">VEÍCULOS DO CONTRATO</div>
+    ${ativos.length ? ativos.map((v) => `<label class="chk c12"><input type="checkbox" name="v_${v.id}" checked> ${esc(v.marca)} ${esc(v.modelo)} · ${esc(v.placa || 'sem placa')}</label>`).join('') : '<p class="mu c12">Este cliente não tem veículo ativo. Cadastre um veículo antes.</p>'}
+    <div class="sec c12">O QUE O CLIENTE CONTRATOU (o contrato só cita o que for marcado)</div>
+    <label class="chk c12"><input type="checkbox" name="escuta"> Microfone (escuta ambiente)</label>
+    <label class="chk c12"><input type="checkbox" name="emergencia"> Bloqueio de emergência por palavra secreta</label>
+    <label class="chk c12"><input type="checkbox" name="coacao"> Palavra de coação (inclui o bloqueio de emergência)</label>
+    <label class="campo c12"><span>Ordem de serviço ligada (opcional)</span><select name="os_id"><option value="">Nenhuma</option>${oss.map((o) => `<option value="${o.id}">${esc('OS ' + (o.numero || '') + ' · ' + (o.tipo || ''))}</option>`).join('')}</select></label>
+    <label class="chk c12"><input type="checkbox" name="enviar" checked> Enviar o link por e-mail e WhatsApp ao cliente</label>
+    <div class="erro c12" id="fct-erro" role="alert"></div>
+    <div id="fct-prev" class="c12"></div>
+    <div class="acoes c12" style="justify-content:flex-end"><button type="button" class="btn2" data-x>Cancelar</button><button type="button" class="btn2" id="fct-prevb">Ver prévia</button><button class="btn" type="submit">Gerar e enviar</button></div>
+  </form>`);
+  $$('[data-x]', m).forEach((b) => b.onclick = fecharModal);
+  const f = $('#fct', m);
+  const dados = () => { const x = Object.fromEntries(new FormData(f).entries()); return { cliente_id: c.id, veiculo_ids: ativos.filter((v) => x['v_' + v.id]).map((v) => v.id), escuta: !!x.escuta, emergencia: !!(x.emergencia || x.coacao), coacao: !!x.coacao, os_id: x.os_id || null, enviar: !!x.enviar }; };
+  $('#fct-prevb', m).onclick = (e) => rodar(e.currentTarget, async () => {
+    $('#fct-erro', m).textContent = '';
+    const r = await api('contrato_previa', dados());
+    $('#fct-prev', m).innerHTML = '<div class="painel" style="max-height:40vh;overflow:auto;margin:0">' + r.clausulas.map((x) => '<p style="margin:0 0 4px"><b>CLÁUSULA ' + esc(x.n) + ' · ' + esc(x.titulo) + '</b></p><p class="mu pq" style="white-space:pre-line;line-height:1.55;margin:0 0 12px">' + esc(x.texto) + '</p>').join('') + '</div>';
+  });
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    const d = dados(); if (!d.veiculo_ids.length) return $('#fct-erro', m).textContent = 'Marque pelo menos um veículo.';
+    rodar(f.querySelector('[type=submit]'), async () => { const r = await api('contrato_criar', d); fecharModal(); mostrarLink('Contrato gerado', r); depois(); });
+  };
+}
+
 function linhaCobranca(x, comCliente) {
   const aberta = x.status === 'pendente';
   return `<tr>${comCliente ? `<td><a href="#cliente-c-${x.cliente_id}">${esc(x.clientes?.nome || '')}</a></td>` : ''}<td>${mesBR(x.competencia)}</td><td>${dataBR(x.vencimento)}</td><td>${brl(x.valor)}</td><td>${statusCob(x)}${x.erro_geracao ? `<div class="pq" style="color:#ffb38a;max-width:260px">${esc(x.erro_geracao)}</div>` : ''}</td>
@@ -883,15 +958,16 @@ function formAdmin() {
 async function telaConfig() {
   const m = $('#main');
   m.innerHTML = '<div class="cab"><h1>Configurações</h1></div><div class="vazio">Carregando…</div>';
-  let integ, cfgs, fer, horario;
+  let integ, cfgs, fer, horario, mod;
   try {
-    [integ, cfgs, fer, horario] = await Promise.all([api('integracoes'), sb.from('configuracoes').select('*').then(chk), sb.from('feriados').select('*').gte('data', hoje().slice(0, 4) + '-01-01').order('data').then(chk), sb.rpc('horario_rotina').then((r) => r.data || '09:05')]);
+    [integ, cfgs, fer, horario, mod] = await Promise.all([api('integracoes'), sb.from('configuracoes').select('*').then(chk), sb.from('feriados').select('*').gte('data', hoje().slice(0, 4) + '-01-01').order('data').then(chk), sb.rpc('horario_rotina').then((r) => r.data || '09:05'), api('contrato_modelo')]);
   } catch (e) { m.querySelector('.vazio').textContent = e.message; return; }
   const C = Object.fromEntries(cfgs.map((x) => [x.chave, x.valor]));
   const linhaInteg = (nome, ok, falta) => `<div class="integ"><div><b>${nome}</b><div class="mu pq">${ok ? 'Conectado' : 'Falta configurar: ' + falta}</div></div>${ok ? '<span class="badge b-ok">Ativo</span>' : '<span class="badge b-mu">Simulado</span>'}</div>`;
   const tpl = C.whatsapp_templates || {};
   const OF = { preco_cheio: 64.9, preco_promo: 54.9, meses_promo: 12, instalacao_cheia: 99.9, instalacao_promo: 49.95, data_estreia: '2027-01-04', ...(C.oferta || {}) };
   const fmtNum = (n) => Number(n).toFixed(2).replace('.', ',');
+  const EMP = mod.empresa;
   m.innerHTML = `<div class="cab"><h1>Configurações</h1></div>
   <div class="grid2">
     <div class="painel"><h2>Integrações</h2>
@@ -902,6 +978,10 @@ async function telaConfig() {
       <p class="mu pq" style="line-height:1.6;margin:14px 0 6px">Enquanto uma integração está em "Simulado", o sistema registra o que faria em Mensagens, sem enviar nada de verdade.</p>
       <p class="pq" style="margin:10px 0 4px"><b>URL de notificações para o Mercado Pago</b> ${integ.mp_assinatura ? '<span class="badge b-ok">assinatura conferida</span>' : ''}</p>
       <div style="display:flex;gap:8px;align-items:center"><code style="flex:1">${esc(integ.webhook_url)}</code><button class="btn2 mini" id="cp-wh">Copiar</button></div>
+      <p class="pq" style="margin:14px 0 4px"><b>Webhook do WhatsApp (bloqueio de emergência)</b> ${integ.whatsapp_assinatura ? '<span class="badge b-ok">assinatura conferida</span>' : '<span class="badge b-mu">assinatura não conferida</span>'}${integ.pedidos_abertos ? ' <span class="badge b-vm">' + integ.pedidos_abertos + ' pedido(s) aberto(s)</span>' : ''}</p>
+      <div style="display:flex;gap:8px;align-items:center"><code style="flex:1;word-break:break-all">${esc(integ.whatsapp_webhook_url)}</code><button class="btn2 mini" id="cp-zw">Copiar</button></div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:6px"><span class="mu pq">Token de verificação:</span><code style="flex:1;word-break:break-all">${esc(integ.whatsapp_verify)}</code><button class="btn2 mini" id="cp-zv">Copiar</button></div>
+      <p class="mu pq" style="line-height:1.6;margin:8px 0 0">Na Meta, em WhatsApp → Configuração → Webhook, cole a URL e o token acima e assine o campo "messages".</p>
     </div>
     <div class="painel"><h2>Regras de cobrança</h2>
       <form class="form" id="fcfg">
@@ -912,7 +992,7 @@ async function telaConfig() {
         <p class="mu pq c12" style="margin:0;line-height:1.6">Exemplo com 2: venceu na sexta, a tolerância é segunda e terça, e o bloqueio acontece na quarta, na rotina das ${esc(horario)}.</p>
         <label class="campo c6"><span>Horário da rotina diária (Brasília)</span><input name="horario_rotina" type="time" value="${esc(horario)}"></label>
         <div class="sec">MODELOS DO WHATSAPP (NOME APROVADO NA META)</div>
-        ${['cobranca', 'lembrete', 'vencida', 'bloqueio', 'pagamento', 'pre_cadastro'].map((k) => `<label class="campo c4"><span>${{ cobranca: 'Nova cobrança', lembrete: 'Lembrete', vencida: 'Atraso', bloqueio: 'Bloqueio', pagamento: 'Pagamento', pre_cadastro: 'Pré-cadastro' }[k]}</span><input name="tpl_${k}" value="${esc(tpl[k] || '')}"></label>`).join('')}
+        ${['cobranca', 'lembrete', 'vencida', 'bloqueio', 'pagamento', 'pre_cadastro', 'emergencia', 'contrato'].map((k) => `<label class="campo c4"><span>${{ cobranca: 'Nova cobrança', lembrete: 'Lembrete', vencida: 'Atraso', bloqueio: 'Bloqueio', pagamento: 'Pagamento', pre_cadastro: 'Pré-cadastro', emergencia: 'Alerta de emergência (3 campos)', contrato: 'Link do contrato (2 campos)' }[k]}</span><input name="tpl_${k}" value="${esc(tpl[k] || '')}"></label>`).join('')}
         <div class="acoes c12" style="justify-content:flex-end"><button class="btn">Salvar regras</button></div>
       </form>
     </div>
@@ -940,11 +1020,75 @@ async function telaConfig() {
     </div>
   </div>
 
+  <div class="grid2">
+    <div class="painel"><h2>Dados do contrato</h2>
+      <p class="mu pq" style="line-height:1.6;margin:0 0 10px">Aparecem em todos os contratos. Sem razão social, CNPJ e endereço o sistema não gera contrato.</p>
+      <form class="form" id="femp">
+        <label class="campo c12"><span>Razão social</span><input name="razao_social" value="${esc(EMP.razao_social)}"></label>
+        <label class="campo c6"><span>CNPJ</span><input name="cnpj" inputmode="numeric" value="${esc(fmtDoc(EMP.cnpj))}"></label>
+        <label class="campo c6"><span>Cidade do foro</span><input name="cidade_foro" value="${esc(EMP.cidade_foro)}"></label>
+        <label class="campo c12"><span>Endereço da empresa</span><input name="endereco" value="${esc(EMP.endereco)}"></label>
+        <label class="campo c4"><span>Aviso prévio (dias)</span><input name="aviso_previo_dias" type="number" min="0" max="180" value="${esc(EMP.aviso_previo_dias)}"></label>
+        <label class="campo c4"><span>Multa por atraso (%)</span><input name="multa_pct" inputmode="decimal" value="${esc(String(EMP.multa_pct).replace('.', ','))}"></label>
+        <label class="campo c4"><span>Juros ao mês (%)</span><input name="juros_pct" inputmode="decimal" value="${esc(String(EMP.juros_pct).replace('.', ','))}"></label>
+        <div class="acoes c12" style="justify-content:flex-end"><button class="btn">Salvar dados</button></div>
+      </form>
+    </div>
+    <div class="painel"><h2>Avisos de emergência</h2>
+      <p class="mu pq" style="line-height:1.6;margin:0 0 10px">Quando alguém pede o bloqueio (principalmente com a palavra de coação), a equipe é avisada por e-mail (todos os administradores) e por WhatsApp nos números abaixo, um por linha, com DDD. O WhatsApp usa o modelo "Alerta de emergência" em Regras de cobrança.</p>
+      <form class="form" id="fav">
+        <label class="campo c12"><span>WhatsApp da equipe</span><textarea name="numeros" placeholder="21 99999-9999">${esc((((C.emergencia_avisos || {}).whatsapp) || []).join('\n'))}</textarea></label>
+        <div class="acoes c12" style="justify-content:flex-end"><button class="btn">Salvar avisos</button></div>
+      </form>
+    </div>
+  </div>
+  <div class="painel"><h2>Modelo do contrato</h2>
+    <p class="mu pq" style="line-height:1.6;margin:0 0 10px">Texto das cláusulas. Cada cláusula aparece conforme o que o cliente contratou (sempre, microfone, bloqueio de emergência ou coação). Campos que o sistema preenche: <code>{{empresa_razao}}</code> <code>{{empresa_cnpj}}</code> <code>{{empresa_endereco}}</code> <code>{{cidade_foro}}</code> <code>{{aviso_previo_dias}}</code> <code>{{multa_pct}}</code> <code>{{juros_pct}}</code> <code>{{cliente_nome}}</code> <code>{{cliente_documento}}</code> <code>{{cliente_endereco}}</code> <code>{{cliente_email}}</code> <code>{{cliente_whatsapp}}</code> <code>{{mensalidade}}</code> <code>{{dia_vencimento}}</code> <code>{{dias_bloqueio}}</code> <code>{{veiculos}}</code>. Contratos já assinados não mudam. Peça a um advogado para revisar o texto antes de usar.</p>
+    <form class="form" id="fmod"><div class="c12" id="mod-box"></div>
+      <div class="acoes c12" style="justify-content:space-between"><div class="acoes"><button type="button" class="btn2" id="mod-add">Adicionar cláusula</button><button type="button" class="btn2" id="mod-rest">Restaurar texto padrão</button></div><button class="btn">Salvar modelo</button></div>
+    </form>
+  </div>
+
   <div class="painel"><h2>Feriados (não contam como dia útil)</h2>
     <div class="busca"><input type="date" id="fer-d" aria-label="Data"><input id="fer-n" placeholder="Nome do feriado" style="flex:1 1 220px" aria-label="Nome do feriado"><button class="btn2" id="fer-add">Adicionar</button></div>
     <div class="rolagem"><table class="tab"><tbody>${fer.map((x) => `<tr><td style="white-space:nowrap">${dataBR(x.data)}</td><td>${esc(x.nome)}</td><td style="text-align:right"><button class="btn2 mini" data-fer="${x.data}">Remover</button></td></tr>`).join('')}</tbody></table></div>
   </div>`;
   $('#cp-wh').onclick = () => copiar(integ.webhook_url);
+  $('#cp-zw').onclick = () => copiar(integ.whatsapp_webhook_url);
+  $('#cp-zv').onclick = () => copiar(integ.whatsapp_verify);
+  $('#femp').onsubmit = (e) => {
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(e.target)), num = (x) => Number(String(x || '').replace(',', '.'));
+    const emp = { razao_social: v.razao_social.trim(), cnpj: so(v.cnpj), endereco: v.endereco.trim(), cidade_foro: v.cidade_foro.trim() || 'Rio de Janeiro', aviso_previo_dias: Math.round(num(v.aviso_previo_dias)), multa_pct: num(v.multa_pct), juros_pct: num(v.juros_pct) };
+    if (!emp.razao_social || !emp.endereco) return toast('Informe a razão social e o endereço.', true);
+    if (!cnpjValido(emp.cnpj)) return toast('CNPJ inválido.', true);
+    if (![emp.aviso_previo_dias, emp.multa_pct, emp.juros_pct].every((n) => n >= 0)) return toast('Confira o aviso prévio, a multa e os juros.', true);
+    rodar(e.target.querySelector('.btn'), async () => { chk(await sb.from('configuracoes').upsert({ chave: 'empresa_contrato', valor: emp })); toast('Dados do contrato salvos.'); });
+  };
+  $('#fav').onsubmit = (e) => {
+    e.preventDefault();
+    const nums = String(new FormData(e.target).get('numeros') || '').split(/\n+/).map((x) => { let d = so(x); if (d.length === 10 || d.length === 11) d = '55' + d; return d; }).filter(Boolean);
+    if (nums.some((n) => n.length < 12)) return toast('Há um número inválido: use DDD + número.', true);
+    rodar(e.target.querySelector('.btn'), async () => { chk(await sb.from('configuracoes').upsert({ chave: 'emergencia_avisos', valor: { whatsapp: nums } })); toast('Avisos salvos.'); });
+  };
+  let MOD = JSON.parse(JSON.stringify(mod.modelo));
+  const CONDS = { sempre: 'Sempre aparece', escuta: 'Só com microfone', emergencia: 'Só com bloqueio de emergência', coacao: 'Só com palavra de coação' };
+  const desenhaMod = () => {
+    $('#mod-box').innerHTML = `<div class="form" style="margin-bottom:10px"><label class="campo c8"><span>Título do contrato</span><input id="mod-tit" value="${esc(MOD.titulo)}"></label><label class="campo c4"><span>Versão do texto</span><input id="mod-ver" value="${esc(MOD.versao)}"></label></div>` +
+      MOD.clausulas.map((c, i) => `<div class="painel" style="margin:0 0 10px"><div class="form"><label class="campo c8"><span>Título da cláusula ${i + 1}</span><input data-i="${i}" data-k="titulo" value="${esc(c.titulo)}"></label><label class="campo c4"><span>Quando aparece</span><select data-i="${i}" data-k="condicao">${Object.entries(CONDS).map(([k, n]) => `<option value="${k}" ${c.condicao === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label class="campo c12"><span>Texto</span><textarea data-i="${i}" data-k="texto" rows="6">${esc(c.texto)}</textarea></label><div class="acoes c12" style="justify-content:flex-end"><button type="button" class="btn2 mini btn-vm" data-rmc="${i}">Remover cláusula</button></div></div></div>`).join('');
+    $$('#mod-box [data-k]').forEach((el) => el.oninput = el.onchange = () => { MOD.clausulas[el.dataset.i][el.dataset.k] = el.value; });
+    $('#mod-tit').oninput = (ev) => { MOD.titulo = ev.target.value; }; $('#mod-ver').oninput = (ev) => { MOD.versao = ev.target.value; };
+    $$('[data-rmc]').forEach((b) => b.onclick = () => { MOD.clausulas.splice(Number(b.dataset.rmc), 1); desenhaMod(); });
+  };
+  desenhaMod();
+  $('#mod-add').onclick = () => { MOD.clausulas.push({ id: 'c' + Date.now(), condicao: 'sempre', titulo: 'NOVA CLÁUSULA', texto: '' }); desenhaMod(); };
+  $('#mod-rest').onclick = async () => { if (await confirmar('Restaurar o texto padrão?', 'Descarta suas edições do modelo (só vale depois de salvar).', 'Restaurar', true)) { MOD = JSON.parse(JSON.stringify(mod.padrao)); desenhaMod(); } };
+  $('#fmod').onsubmit = (e) => {
+    e.preventDefault();
+    if (!MOD.titulo.trim() || !MOD.clausulas.length || MOD.clausulas.some((c) => !c.titulo.trim() || !c.texto.trim())) return toast('Preencha o título e o texto de todas as cláusulas.', true);
+    const ver = (MOD.versao || '').trim(); if (!ver) return toast('Informe a versão do texto (ex.: 1.1).', true);
+    rodar(e.target.querySelector('.btn'), async () => { chk(await sb.from('configuracoes').upsert({ chave: 'contrato_modelo', valor: { ...MOD, versao: ver } })); toast('Modelo salvo. Vale para os próximos contratos.'); });
+  };
   $('#foferta').onsubmit = (e) => {
     e.preventDefault();
     const v = Object.fromEntries(new FormData(e.target)), num = (x) => Number(String(x || '').replace(/\./g, '').replace(',', '.'));
@@ -977,7 +1121,7 @@ async function telaConfig() {
       { chave: 'dias_antecedencia_cobranca', valor: Math.max(1, Number(v.dias_antecedencia_cobranca) || 10) },
       { chave: 'dias_lembrete', valor: [...new Set(lem)].sort((a, b) => b - a) },
       { chave: 'dias_uteis_bloqueio', valor: Math.max(1, Number(v.dias_uteis_bloqueio) || 2) },
-      { chave: 'whatsapp_templates', valor: { ...tpl, ...Object.fromEntries(['cobranca', 'lembrete', 'vencida', 'bloqueio', 'pagamento', 'pre_cadastro'].map((k) => [k, (v['tpl_' + k] || '').trim()])) } },
+      { chave: 'whatsapp_templates', valor: { ...tpl, ...Object.fromEntries(['cobranca', 'lembrete', 'vencida', 'bloqueio', 'pagamento', 'pre_cadastro', 'emergencia', 'contrato'].map((k) => [k, (v['tpl_' + k] || '').trim()])) } },
     ];
     rodar(e.target.querySelector('.btn'), async () => {
       for (const r of regs) chk(await sb.from('configuracoes').update({ valor: r.valor }).eq('chave', r.chave));
