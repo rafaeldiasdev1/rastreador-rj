@@ -1004,7 +1004,9 @@ const Push = {
   // prova ao servidor quem é o cliente usando um token curto do Traccar (vale 2 minutos)
   async token() {
     const exp = new Date(Date.now() + 120000).toISOString();
-    return String(await Traccar.api('/api/session/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'text/plain' }, body: new URLSearchParams({ expiration: exp }) })).trim();
+    const r = await fetch(Traccar.base() + '/api/session/token', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: '*/*' }, body: new URLSearchParams({ expiration: exp }) });
+    if (!r.ok) throw new Error(r.status === 401 ? 'Sua sessão expirou. Entre no app de novo.' : 'Não foi possível confirmar sua conta (HTTP ' + r.status + ').');
+    return (await r.text()).trim().replace(/^"|"$/g, '');
   },
   async registrar(s) {
     const j = s.toJSON();
