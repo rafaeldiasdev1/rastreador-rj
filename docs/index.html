@@ -73,6 +73,22 @@ nav.barra.esconde{display:none}
 .ic.ci{background:rgba(56,214,245,.12);color:var(--ci)}
 .item .tx{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0}
 .tile-escuro{filter:invert(1) hue-rotate(180deg) brightness(.82) contrast(.92) saturate(.7)}
+.cerca-ed{position:fixed;inset:0;z-index:950;background:var(--bg);display:none}
+.cerca-ed.on{display:block}
+#ce-mapa{position:absolute;inset:0;background:#0b0d10}
+.ce-voltar{position:absolute;left:14px;top:calc(14px + env(safe-area-inset-top));z-index:1000;background:rgba(21,24,29,.92)}
+.ce-dica{position:absolute;left:70px;right:14px;top:calc(14px + env(safe-area-inset-top));z-index:1000;min-height:44px;display:flex;align-items:center;padding:0 12px;border-radius:14px;background:rgba(21,24,29,.92);border:1px solid var(--ln);font-size:12px;color:var(--mu)}
+.ce-folha{position:absolute;left:0;right:0;bottom:0;z-index:1000;background:rgba(15,18,22,.96);border-top:1px solid var(--ln);border-radius:26px 26px 0 0;padding:14px 18px calc(18px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px}
+.ce-folha .campo input,.ce-folha .campo select{height:46px}
+.ce-end{font-size:12px;color:var(--tx);line-height:1.35;min-height:16px}
+.ce-raio{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--mu)}
+.ce-raio input{flex:1;min-width:0;accent-color:var(--ci)}
+.ce-raio b{color:var(--tx);min-width:64px;text-align:right}
+.ce-acoes{display:flex;gap:10px}.ce-acoes .btn,.ce-acoes .btn2{flex:1;height:50px}
+.cerca-item{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--ln)}
+.cerca-item div{flex:1;min-width:0;font-size:14px}.cerca-item small{display:block;color:var(--mu);font-size:12px;margin-top:2px}
+.cerca-item button{background:none;border:0;color:var(--ci);font-size:13px;font-weight:600;padding:8px}
+.cerca-item button.rm{color:#e0343c}
 .tela-traj{position:fixed;inset:0;padding:0;z-index:900;background:var(--bg)}
 #tj-mapa{position:absolute;inset:0;background:#0b0d10}
 .tj-voltar{position:absolute;left:14px;top:calc(14px + env(safe-area-inset-top));z-index:1000;background:rgba(21,24,29,.92)}
@@ -326,6 +342,19 @@ nav.barra.esconde{display:none}
   </div>
 </section>
 
+<div class="cerca-ed" id="cerca-ed" role="dialog" aria-label="Cerca virtual">
+  <div id="ce-mapa"></div>
+  <button class="icbtn ce-voltar" type="button" id="ce-voltar" aria-label="Fechar"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <div class="ce-dica">Toque no mapa para posicionar o centro da cerca</div>
+  <div class="ce-folha">
+    <div class="ce-end" id="ce-end"></div>
+    <label class="campo">Nome<input id="ce-nome" maxlength="40" placeholder="Ex.: Casa, Trabalho" autocomplete="off"></label>
+    <div class="ce-raio"><span>Raio</span><input type="range" id="ce-raio" aria-label="Raio da cerca"><b id="ce-raio-v"></b></div>
+    <label class="campo">Avisar quando<select id="ce-avisar"><option value="saida">O veículo sair</option><option value="entrada">O veículo entrar</option><option value="ambos">Sair ou entrar</option></select></label>
+    <div class="ce-acoes"><button class="btn2" type="button" id="ce-aqui">Onde está o carro</button><button class="btn" type="button" id="ce-salvar">SALVAR</button></div>
+  </div>
+</div>
+
 <!-- ALERTAS -->
 <section class="tela" id="t-alertas" aria-label="Alertas">
   <div class="cab"><h1>Alertas</h1></div>
@@ -341,6 +370,12 @@ nav.barra.esconde{display:none}
   <div class="cab"><h1>Ajustes</h1></div>
   <div class="bloco">
     <div class="linha">Modo demonstração<button class="sw" role="switch" id="s-demo" aria-label="Modo demonstração"></button></div>
+  </div>
+  <div id="cerca-bloco" hidden>
+    <div class="sec">CERCA VIRTUAL</div>
+    <div class="bloco" id="cerca-lista"></div>
+    <div class="form"><button class="btn2" type="button" id="cerca-nova">Criar cerca virtual</button></div>
+    <p class="nota">Você recebe um aviso no celular quando o veículo sair (ou entrar) na área marcada.</p>
   </div>
   <div class="sec">SERVIDOR DO RASTREADOR</div>
   <form class="form" id="f-ajustes">
@@ -397,6 +432,8 @@ const cfg = {
 };
 const hora = (d) => new Date(d).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 const dur = (ms) => { const m = Math.round(ms / 60000); return m < 60 ? m + ' min' : Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0'); };
+/* endereço do servidor só com cidade/estado (sem rua) não serve: o app busca a rua de verdade */
+const endReal = (t) => (t && /(rua|avenida|av\.|estrada|travessa|alameda|rodovia|pra[cç]a|largo|r\.|\d)/i.test(t)) ? t : '';
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let toastT;
@@ -713,7 +750,7 @@ const Traccar = {
       this.api('/api/reports/stops?' + q(antes, ate)).catch(() => []),
       this.api('/api/reports/events?' + q(antes, ate) + '&type=ignitionOff').catch(() => null)
     ]);
-    let viagens = tr.map((t) => ({ tipo: 'viagem', inicio: new Date(t.startTime).getTime(), fim: new Date(t.endTime).getTime(), dist: (t.distance || 0) / 1000, max: Math.round((t.maxSpeed || 0) * 1.852), rota: (t.startAddress || 'Início') + ' → ' + (t.endAddress || 'Fim'), sa: t.startAddress || '', ea: t.endAddress || '', slat: t.startLat, slon: t.startLon, elat: t.endLat, elon: t.endLon }));
+    let viagens = tr.map((t) => ({ tipo: 'viagem', inicio: new Date(t.startTime).getTime(), fim: new Date(t.endTime).getTime(), dist: (t.distance || 0) / 1000, max: Math.round((t.maxSpeed || 0) * 1.852), rota: (endReal(t.startAddress) || 'Início') + ' → ' + (endReal(t.endAddress) || 'Fim'), sa: endReal(t.startAddress), ea: endReal(t.endAddress), slat: t.startLat, slon: t.startLon, elat: t.endLat, elon: t.endLon }));
     /* o servidor às vezes devolve máx. 0: calcula pelas posições da viagem */
     await Promise.all(viagens.filter((v) => !v.max).slice(0, 25).map(async (v) => {
       try {
@@ -743,7 +780,7 @@ const Traccar = {
     const paradas = pa.map((t) => {
       const inicio = new Date(t.startTime).getTime(), fim = new Date(t.endTime).getTime();
       const noite = new Date(inicio).toDateString() !== new Date(fim).toDateString() && fim - inicio >= 4 * 36e5;
-      return { tipo: noite ? 'pernoite' : 'parada', inicio, fim, local: t.address || 'Local sem endereço', semEnd: !t.address, lat: t.latitude, lon: t.longitude, aberto: agora - fim < 15 * 6e4 };
+      return { tipo: noite ? 'pernoite' : 'parada', inicio, fim, local: endReal(t.address) || 'Local sem endereço', semEnd: !endReal(t.address), lat: t.latitude, lon: t.longitude, aberto: agora - fim < 15 * 6e4 };
     });
     const ref = (x) => x.tipo === 'pernoite' ? x.fim : x.inicio;
     const ini = de.getTime(), fimJ = ate.getTime();
@@ -762,6 +799,92 @@ async function leafletPronto() {
     const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js'; sc.onload = ok; sc.onerror = erro; document.head.appendChild(sc);
   });
 }
+
+/* ============ cerca virtual: o cliente marca no mapa; o servidor grava no Traccar ============ */
+const Cerca = {
+  cfg: null, lista: [], ed: null, mapa: null, circ: null, pino: null, lat: null, lon: null,
+  async chamar(corpo) {
+    const r = await fetch(PUSH_URL.replace(/\/push$/, '/cerca'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...corpo, token: await Push.token(), device_id: Traccar.dev && Traccar.dev.id }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.erro) throw new Error(d.erro || 'Falha de comunicação.');
+    return d;
+  },
+  rotulo: { saida: 'ao sair', entrada: 'ao entrar', ambos: 'ao sair ou entrar' },
+  async carregar() {
+    const bl = $('cerca-bloco');
+    if (cfg.demo || !logado || !(Traccar.dev && Traccar.dev.id)) { bl.hidden = true; return; }
+    try {
+      const d = await this.chamar({ acao: 'listar' });
+      this.cfg = d.config; this.lista = d.cercas || [];
+      bl.hidden = !d.config.ativa;
+    } catch (e) { bl.hidden = true; return; }
+    this.desenhar();
+  },
+  desenhar() {
+    const l = this.lista;
+    $('cerca-lista').innerHTML = l.length ? l.map((c) => `<div class="cerca-item"><div>${esc(c.nome)}<small>${c.raio} m · avisa ${this.rotulo[c.avisar] || this.rotulo.ambos}</small></div><button type="button" data-ed="${c.id}">Editar</button><button type="button" class="rm" data-rm="${c.id}">Apagar</button></div>`).join('') : '<div class="linha" style="color:var(--mu)">Nenhuma cerca criada.</div>';
+    $('cerca-nova').hidden = l.length >= this.cfg.max_por_veiculo;
+  },
+  async abrir(c) {
+    this.ed = c ? c.id : null;
+    $('cerca-ed').classList.add('on');
+    const k = this.cfg;
+    const r = $('ce-raio'); r.min = k.raio_min; r.max = k.raio_max; r.step = 10; r.value = c ? c.raio : Math.min(Math.max(k.raio_padrao, k.raio_min), k.raio_max);
+    $('ce-nome').value = c ? c.nome : ''; $('ce-avisar').value = c ? c.avisar : 'saida';
+    this.raio();
+    try { await leafletPronto(); } catch (e) { toast('Não foi possível carregar o mapa.', true); return this.fechar(); }
+    if (!this.mapa) {
+      this.mapa = L.map('ce-mapa', { zoomControl: false }); camadaMapa(this.mapa);
+      this.mapa.on('click', (e) => this.pos(e.latlng.lat, e.latlng.lng));
+    }
+    setTimeout(() => this.mapa.invalidateSize(), 50);
+    const p = (Traccar.pos || {})[Traccar.dev && Traccar.dev.id] || {};
+    const lat = c ? c.lat : p.latitude, lon = c ? c.lon : p.longitude;
+    if (lat != null) { this.mapa.setView([lat, lon], 16); this.pos(lat, lon); }
+    else { this.mapa.setView([-22.9, -43.2], 12); this.lat = this.lon = null; this.limpar(); }
+  },
+  limpar() { if (this.circ) { this.circ.remove(); this.circ = null; } if (this.pino) { this.pino.remove(); this.pino = null; } $('ce-end').textContent = ''; },
+  pos(lat, lon) {
+    this.lat = lat; this.lon = lon;
+    if (!this.pino) {
+      this.pino = L.marker([lat, lon], { draggable: true }).addTo(this.mapa);
+      this.pino.on('dragend', () => { const q = this.pino.getLatLng(); this.pos(q.lat, q.lng); });
+      this.circ = L.circle([lat, lon], { radius: Number($('ce-raio').value), color: '#38d6f5', weight: 2, fillOpacity: .15 }).addTo(this.mapa);
+    } else { this.pino.setLatLng([lat, lon]); this.circ.setLatLng([lat, lon]); }
+    $('ce-end').textContent = 'Buscando endereço…';
+    const mine = (this._n = (this._n || 0) + 1);
+    Endereco.buscar(lat, lon).then((t) => { if (mine === this._n) $('ce-end').textContent = t || ''; }).catch(() => {});
+  },
+  raio() { const v = Number($('ce-raio').value); $('ce-raio-v').textContent = v >= 1000 ? (v / 1000).toFixed(2).replace('.', ',') + ' km' : v + ' m'; if (this.circ) this.circ.setRadius(v); },
+  fechar() { $('cerca-ed').classList.remove('on'); },
+  async salvar() {
+    const nome = $('ce-nome').value.trim();
+    if (!nome) return toast('Dê um nome à cerca.', true);
+    if (this.lat == null) return toast('Toque no mapa para marcar o centro.', true);
+    const b = $('ce-salvar'); b.disabled = true;
+    try {
+      await this.chamar({ acao: 'salvar', id: this.ed, nome, lat: this.lat, lon: this.lon, raio: Number($('ce-raio').value), avisar: $('ce-avisar').value });
+      toast('Cerca salva.'); this.fechar(); await this.carregar();
+    } catch (e) { toast(e.message, true); } finally { b.disabled = false; }
+  },
+  async apagar(id) {
+    const c = this.lista.find((x) => x.id === id); if (!c || !confirm('Apagar a cerca "' + c.nome + '"?')) return;
+    try { await this.chamar({ acao: 'remover', id }); toast('Cerca apagada.'); await this.carregar(); } catch (e) { toast(e.message, true); }
+  },
+  iniciar() {
+    $('cerca-nova').addEventListener('click', () => this.abrir(null));
+    $('ce-voltar').addEventListener('click', () => this.fechar());
+    $('ce-raio').addEventListener('input', () => this.raio());
+    $('ce-salvar').addEventListener('click', () => this.salvar());
+    $('ce-aqui').addEventListener('click', () => { const p = (Traccar.pos || {})[Traccar.dev && Traccar.dev.id]; if (!p) return toast('Posição do veículo indisponível.', true); this.mapa.setView([p.latitude, p.longitude], 16); this.pos(p.latitude, p.longitude); });
+    $('cerca-lista').addEventListener('click', (e) => {
+      const ed = e.target.closest('[data-ed]'), rm = e.target.closest('[data-rm]');
+      if (ed) this.abrir(this.lista.find((x) => x.id === Number(ed.dataset.ed)));
+      if (rm) this.apagar(Number(rm.dataset.rm));
+    });
+  }
+};
+Cerca.iniciar();
 /* ============ veículo no mapa: tipo (carro, moto, caminhão, outros) e cor ============ */
 const CORES = { branco: '#f5f7fa', preto: '#2b2f36', prata: '#c4c9d0', cinza: '#7b838d', vermelho: '#e0343c', azul: '#2f6fe0', verde: '#2fa86a', amarelo: '#f2c230', laranja: '#f08a2c', marrom: '#7a4b2a', bege: '#d8c3a0', dourado: '#c9a24b', vinho: '#7d1f33', rosa: '#e86aa0' };
 const semAcento = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
@@ -1278,7 +1401,7 @@ function rota() {
   if (h === 'trajeto') Traj.montar();
   if (h === 'historico') renderHistorico();
   if (h === 'alertas') renderAlertas();
-  if (h === 'ajustes') renderAjustes();
+  if (h === 'ajustes') { renderAjustes(); Cerca.carregar(); }
   if (h === 'painel' && Mapa.leaf) setTimeout(() => Mapa.leaf.invalidateSize(), 50);
   window.scrollTo(0, 0);
 }

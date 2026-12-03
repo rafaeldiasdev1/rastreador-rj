@@ -1,6 +1,7 @@
 // RJ Domótica · notificações push no celular e motor de alertas do rastreador
 // As chaves VAPID são geradas na primeira vez e ficam em segredos_internos (nunca saem do servidor).
 import webpush from "npm:web-push@3.6.7";
+import { traccarAdmin } from "./traccar.ts";
 
 // deno-lint-ignore no-explicit-any
 type Obj = Record<string, any>;
@@ -14,11 +15,11 @@ export interface Ctx {
 }
 
 // tipo → texto, ajuste que liga/desliga no app e janela (segundos) para não repetir o mesmo aviso
-export const TIPOS: Record<string, { titulo: (n: string) => string; corpo: (n: string, h: string) => string; pref: string | null; janela: number; rotulo: string }> = {
+export const TIPOS: Record<string, { titulo: (n: string) => string; corpo: (n: string, h: string, x?: string) => string; pref: string | null; janela: number; rotulo: string }> = {
   ign_on: { rotulo: "Ignição ligada", titulo: () => "Carro ligado", corpo: (n, h) => `${n} · ${h}`, pref: "ign", janela: 20 },
   ign_off: { rotulo: "Ignição desligada", titulo: () => "Carro desligado", corpo: (n, h) => `${n} · ${h}`, pref: "ign", janela: 20 },
-  cerca: { rotulo: "Saiu da cerca virtual", titulo: () => "Saiu da cerca virtual", corpo: (n, h) => `${n} saiu da área marcada · ${h}`, pref: "cerca", janela: 60 },
-  cerca_in: { rotulo: "Entrou na cerca virtual", titulo: () => "Entrou na cerca virtual", corpo: (n, h) => `${n} entrou na área marcada · ${h}`, pref: "cerca", janela: 60 },
+  cerca: { rotulo: "Saiu da cerca virtual", titulo: () => "Saiu da cerca virtual", corpo: (n, h, x) => x ? `${n} saiu da cerca "${x}" · ${h}` : `${n} saiu da área marcada · ${h}`, pref: "cerca", janela: 60 },
+  cerca_in: { rotulo: "Entrou na cerca virtual", titulo: () => "Entrou na cerca virtual", corpo: (n, h, x) => x ? `${n} entrou na cerca "${x}" · ${h}` : `${n} entrou na área marcada · ${h}`, pref: "cerca", janela: 60 },
   bat: { rotulo: "Alimentação cortada", titulo: () => "⚠️ Bateria desconectada", corpo: (n, h) => `O rastreador do ${n} perdeu a alimentação do veículo. Possível tentativa de retirada · ${h}`, pref: "bat", janela: 600 },
   bat_baixa: { rotulo: "Bateria do rastreador baixa", titulo: () => "Bateria do rastreador baixa", corpo: (n, h) => `${n} · ${h}`, pref: "bat", janela: 3600 },
   vib: { rotulo: "Vibração / reboque", titulo: () => "⚠️ Vibração detectada", corpo: (n, h) => `${n}: movimento ou impacto suspeito · ${h}`, pref: "vib", janela: 300 },
@@ -52,7 +53,7 @@ export function criarPush(c: Ctx) {
   }
 
   // grava o alerta e envia o push aos aparelhos que enxergam esse veículo
-  async function alertar(deviceId: number, tipo: string, opt: { origem?: string; quando?: Date; detalhe?: Obj; semLimite?: boolean } = {}) {
+  async function alertar(deviceId: number, tipo: string, opt: { origem?: string; quando?: Date; detalhe?: Obj; semLimite?: boolean; extra?: string } = {}) {
     const def = TIPOS[tipo]; if (!def) return { ok: false, motivo: "tipo desconhecido" };
     const origem = opt.origem || "traccar";
     const quando = opt.quando || new Date();
@@ -69,7 +70,7 @@ export function criarPush(c: Ctx) {
     const nome = await nomeDoVeiculo(deviceId);
     const { data: subs } = await db.from("push_inscricoes").select("*").contains("device_ids", [deviceId]);
     const payload = JSON.stringify({
-      titulo: def.titulo(nome), corpo: def.corpo(nome, horaSP(quando)),
+      titulo: def.titulo(nome), corpo: def.corpo(nome, horaSP(quando), opt.extra),
       tag: `${tipo}-${deviceId}`, tipo, url: "./#alertas", quando: quando.getTime(),
     });
     let enviados = 0;
@@ -169,7 +170,7 @@ export function criarPush(c: Ctx) {
     if (!data || k !== data.valor) return json({ erro: "não autorizado" }, 401);
     const b: Obj = await req.json().catch(() => ({}));
     const feitos: string[] = [];
-    const f = async (dev: number, tipo: string, q: Date, det: Obj) => { const r = await alertar(dev, tipo, { quando: q, detalhe: det }); feitos.push(tipo + (r.repetido ? "(repetido)" : "")); };
+    const f = async (dev: number, tipo: string, q: Date, det: Obj, extra?: string) => { const r = await alertar(dev, tipo, { quando: q, detalhe: det, extra }); feitos.push(tipo + (r.repetido ? "(repetido)" : "")); };
 
     if (b.event) {
       // aviso de evento: {event, position?, geofence?}
@@ -182,7 +183,18 @@ export function criarPush(c: Ctx) {
       else if (e.type === "geofenceExit") tipo = "cerca";
       else if (e.type === "geofenceEnter") tipo = "cerca_in";
       else if (e.type === "alarm") tipo = classificarAlarme(e.attributes?.alarm || p.attributes?.alarm);
-      if (tipo) await f(dev, tipo, q, { evento: e.type, alarme: e.attributes?.alarm || p.attributes?.alarm });
+      let extra: string | undefined;
+      if ((tipo === "cerca" || tipo === "cerca_in") && c.traccarOn()) {
+        // a cerca criada no app guarda se o cliente quer ser avisado ao sair, ao entrar ou nos dois
+        const gid = Number(e.geofenceId || b.geofence?.id);
+        let avisar = "ambos";
+        try {
+          const g = ((await traccarAdmin(env)(`/api/geofences?deviceId=${dev}`)) as Obj[]).find((x) => x.id === gid);
+          if (g) { extra = g.name; avisar = g.attributes?.avisar || "ambos"; }
+        } catch (_) { /* segue sem o nome */ }
+        if ((avisar === "saida" && tipo === "cerca_in") || (avisar === "entrada" && tipo === "cerca")) tipo = null;
+      }
+      if (tipo) await f(dev, tipo, q, { evento: e.type, alarme: e.attributes?.alarm || p.attributes?.alarm }, extra);
     } else if (b.deviceId && b.attributes) {
       // aviso de posição: serve de rede de segurança (o GT06 às vezes manda o corte só como atributo)
       const dev = Number(b.deviceId), a = b.attributes, q = quandoDe(b);
@@ -205,5 +217,5 @@ export function criarPush(c: Ctx) {
     return { aparelhos: aparelhos || 0, hook: h?.valor || "", ultimos: ult || [], tipos: Object.entries(TIPOS).map(([k, v]) => ({ k, rotulo: v.rotulo })) };
   }
 
-  return { publico, traccarAviso, alertar, resumoAdmin, vapid };
+  return { publico, traccarAviso, alertar, resumoAdmin, vapid, veiculosDoToken };
 }

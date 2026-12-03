@@ -1,10 +1,12 @@
 // RJ Domótica · alertas do rastreador e notificações push
 // Rotas:
 //   GET|POST /alertas/push          o app do cliente (chave pública, ativar, ajustar, testar, desativar)
+//   POST     /alertas/cerca         o app: listar, criar, editar e apagar cercas virtuais
 //   POST     /alertas/traccar?k=... o Traccar avisa eventos e posições (gera alertas e envia o push)
 //   POST     /alertas/admin         painel: resumo e simulação de alertas (exige administrador)
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { criarPush } from "./push.ts";
+import { criarCerca } from "./cerca.ts";
 
 const URL_SB = Deno.env.get("SUPABASE_URL")!;
 const db = createClient(URL_SB, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -17,6 +19,7 @@ const CORS = {
 const json = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...CORS, "Content-Type": "application/json" } });
 const traccarOn = () => !!(env("TRACCAR_URL") && env("TRACCAR_ADMIN_EMAIL") && env("TRACCAR_ADMIN_SENHA"));
 const push = criarPush({ db, env, json, traccarOn });
+const cerca = criarCerca({ db, env, json, veiculosDoToken: push.veiculosDoToken });
 
 async function adminDe(req: Request) {
   const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
@@ -52,6 +55,7 @@ Deno.serve(async (req) => {
   const rota = new URL(req.url).pathname.split("/").filter(Boolean).pop();
   try {
     if (rota === "push") return await push.publico(req);
+    if (rota === "cerca") return await cerca.publico(req);
     if (rota === "traccar") return await push.traccarAviso(req);
     if (rota === "admin") return await admin(req);
     return json({ ok: true, servico: "RJ Domótica · alertas" });

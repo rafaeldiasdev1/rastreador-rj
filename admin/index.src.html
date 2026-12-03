@@ -1000,6 +1000,7 @@ async function telaConfig() {
   const C = Object.fromEntries(cfgs.map((x) => [x.chave, x.valor]));
   const linhaInteg = (nome, ok, falta) => `<div class="integ"><div><b>${nome}</b><div class="mu pq">${ok ? 'Conectado' : 'Falta configurar: ' + falta}</div></div>${ok ? '<span class="badge b-ok">Ativo</span>' : '<span class="badge b-mu">Simulado</span>'}</div>`;
   const tpl = C.whatsapp_templates || {};
+  const CE = { ativa: true, max_por_veiculo: 3, raio_min: 50, raio_max: 5000, raio_padrao: 200, ...(C.cerca_config || {}) };
   const OF = { preco_cheio: 64.9, preco_promo: 54.9, meses_promo: 12, instalacao_cheia: 99.9, instalacao_promo: 49.95, data_estreia: '2027-01-04', ...(C.oferta || {}) };
   const fmtNum = (n) => Number(n).toFixed(2).replace('.', ',');
   const EMP = mod.empresa;
@@ -1077,6 +1078,17 @@ async function telaConfig() {
       </form>
     </div>
   </div>
+  <div class="painel"><h2>Cerca virtual</h2>
+    <p class="mu pq" style="line-height:1.6;margin:0 0 10px">Cada cliente cria suas cercas pelo app (Ajustes). Aqui você libera ou desliga o recurso e muda os limites. As alterações valem na próxima vez que o cliente abrir a tela.</p>
+    <form class="form" id="fcerca">
+      <label class="campo c4"><span>Recurso</span><select name="ativa"><option value="1" ${CE.ativa ? 'selected' : ''}>Disponível para todos</option><option value="0" ${CE.ativa ? '' : 'selected'}>Desligado</option></select></label>
+      <label class="campo c4"><span>Cercas por veículo</span><input name="max_por_veiculo" inputmode="numeric" value="${esc(CE.max_por_veiculo)}"></label>
+      <label class="campo c4"><span>Raio padrão (m)</span><input name="raio_padrao" inputmode="numeric" value="${esc(CE.raio_padrao)}"></label>
+      <label class="campo c6"><span>Raio mínimo (m)</span><input name="raio_min" inputmode="numeric" value="${esc(CE.raio_min)}"></label>
+      <label class="campo c6"><span>Raio máximo (m)</span><input name="raio_max" inputmode="numeric" value="${esc(CE.raio_max)}"></label>
+      <div class="acoes c12" style="justify-content:flex-end"><button class="btn">Salvar cerca virtual</button></div>
+    </form>
+  </div>
   <div class="painel"><h2>Alertas e notificações no celular</h2>
     <p class="mu pq" style="line-height:1.6;margin:0 0 10px">Os alertas do rastreador (ignição, cerca, corte de bateria, vibração, SOS) chegam ao celular do cliente como notificação, mesmo com o app fechado. Para isso o Traccar precisa avisar o sistema: copie as linhas abaixo para o arquivo de configuração do Traccar. O simulador envia o mesmo alerta que o rastreador enviaria, para conferir como a notificação aparece.</p>
     <div id="pnl-alertas"><p class="mu pq">Carregando…</p></div>
@@ -1096,6 +1108,16 @@ async function telaConfig() {
   $('#cp-zw').onclick = () => copiar(integ.whatsapp_webhook_url);
   $('#cp-zv').onclick = () => copiar(integ.whatsapp_verify);
   carregarAlertas();
+  $('#fcerca').onsubmit = (e) => {
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(e.target)), n = (x) => Math.round(Number(String(x).replace(',', '.')));
+    const c = { ativa: v.ativa === '1', max_por_veiculo: n(v.max_por_veiculo), raio_min: n(v.raio_min), raio_max: n(v.raio_max), raio_padrao: n(v.raio_padrao) };
+    if (![c.max_por_veiculo, c.raio_min, c.raio_max, c.raio_padrao].every((x) => x > 0)) return toast('Use números maiores que zero.', true);
+    if (c.max_por_veiculo > 20) return toast('No máximo 20 cercas por veículo.', true);
+    if (c.raio_min >= c.raio_max) return toast('O raio mínimo precisa ser menor que o máximo.', true);
+    c.raio_padrao = Math.min(Math.max(c.raio_padrao, c.raio_min), c.raio_max);
+    rodar(e.target.querySelector('.btn'), async () => { chk(await sb.from('configuracoes').upsert({ chave: 'cerca_config', valor: c, descricao: 'Cerca virtual: liberação e limites' })); toast('Cerca virtual salva.'); });
+  };
   $('#femp').onsubmit = (e) => {
     e.preventDefault();
     const v = Object.fromEntries(new FormData(e.target)), num = (x) => Number(String(x || '').replace(',', '.'));
