@@ -1001,6 +1001,7 @@ async function telaConfig() {
   const linhaInteg = (nome, ok, falta) => `<div class="integ"><div><b>${nome}</b><div class="mu pq">${ok ? 'Conectado' : 'Falta configurar: ' + falta}</div></div>${ok ? '<span class="badge b-ok">Ativo</span>' : '<span class="badge b-mu">Simulado</span>'}</div>`;
   const tpl = C.whatsapp_templates || {};
   const CE = { ativa: true, max_por_veiculo: 3, raio_min: 50, raio_max: 5000, raio_padrao: 200, ...(C.cerca_config || {}) };
+  const AL = { parado_ativo: true, parado_dias: 5, ...(C.alertas_config || {}) };
   const OF = { preco_cheio: 64.9, preco_promo: 54.9, meses_promo: 12, instalacao_cheia: 99.9, instalacao_promo: 49.95, data_estreia: '2027-01-04', ...(C.oferta || {}) };
   const fmtNum = (n) => Number(n).toFixed(2).replace('.', ',');
   const EMP = mod.empresa;
@@ -1091,6 +1092,12 @@ async function telaConfig() {
   </div>
   <div class="painel"><h2>Alertas e notificações no celular</h2>
     <p class="mu pq" style="line-height:1.6;margin:0 0 10px">Os alertas do rastreador (ignição, cerca, corte de bateria, vibração, SOS) chegam ao celular do cliente como notificação, mesmo com o app fechado. Para isso o Traccar precisa avisar o sistema: copie as linhas abaixo para o arquivo de configuração do Traccar. O simulador envia o mesmo alerta que o rastreador enviaria, para conferir como a notificação aparece.</p>
+    <form class="form" id="falertas" style="margin-bottom:14px">
+      <label class="campo c6"><span>Aviso de carro parado</span><select name="parado_ativo"><option value="1"${AL.parado_ativo ? ' selected' : ''}>Ligado</option><option value="0"${AL.parado_ativo ? '' : ' selected'}>Desligado</option></select></label>
+      <label class="campo c6"><span>Avisar depois de quantos dias desligado</span><input name="parado_dias" inputmode="numeric" value="${esc(AL.parado_dias)}"></label>
+      <p class="mu pq c12" style="margin:0">O rastreador não mede a bateria do carro. Este aviso lembra o cliente de ligar o carro quando ele fica muitos dias com a ignição desligada. Vai uma vez por parada.</p>
+      <div class="acoes c12" style="justify-content:flex-end"><button class="btn">Salvar aviso de carro parado</button></div>
+    </form>
     <div id="pnl-alertas"><p class="mu pq">Carregando…</p></div>
   </div>
   <div class="painel"><h2>Modelo do contrato</h2>
@@ -1117,6 +1124,13 @@ async function telaConfig() {
     if (c.raio_min >= c.raio_max) return toast('O raio mínimo precisa ser menor que o máximo.', true);
     c.raio_padrao = Math.min(Math.max(c.raio_padrao, c.raio_min), c.raio_max);
     rodar(e.target.querySelector('.btn'), async () => { chk(await sb.from('configuracoes').upsert({ chave: 'cerca_config', valor: c, descricao: 'Cerca virtual: liberação e limites' })); toast('Cerca virtual salva.'); });
+  };
+  $('#falertas').onsubmit = (e) => {
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(e.target));
+    const c = { parado_ativo: v.parado_ativo === '1', parado_dias: Math.round(Number(String(v.parado_dias).replace(',', '.'))) };
+    if (!(c.parado_dias >= 1 && c.parado_dias <= 60)) return toast('Use de 1 a 60 dias.', true);
+    rodar(e.target.querySelector('.btn'), async () => { chk(await sb.from('configuracoes').upsert({ chave: 'alertas_config', valor: c, descricao: 'Alertas: aviso de carro parado há muitos dias' })); toast('Aviso de carro parado salvo.'); });
   };
   $('#femp').onsubmit = (e) => {
     e.preventDefault();

@@ -24,7 +24,9 @@ export const TIPOS: Record<string, { titulo: (n: string) => string; corpo: (n: s
   bat_baixa: { rotulo: "Bateria do rastreador baixa", titulo: () => "Bateria do rastreador baixa", corpo: (n, h) => `${n} · ${h}`, pref: "bat", janela: 3600 },
   vib: { rotulo: "Vibração / reboque", titulo: () => "⚠️ Vibração detectada", corpo: (n, h) => `${n}: movimento ou impacto suspeito · ${h}`, pref: "vib", janela: 300 },
   sos: { rotulo: "SOS", titulo: () => "🚨 SOS acionado", corpo: (n, h) => `${n} · ${h}`, pref: null, janela: 120 },
+  parado: { rotulo: "Carro parado há dias", titulo: () => "Carro parado há dias", corpo: (n, h, x) => `${n} está desligado há ${x || "vários"} dias. Ligue o carro por uns minutos para a bateria não descarregar · ${h}`, pref: "bat", janela: 86400 },
 };
+export const ALERTAS_PADRAO = { parado_ativo: true, parado_dias: 5 };
 
 const horaSP = (d: Date) => new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }).format(d);
 
@@ -205,10 +207,25 @@ export function criarPush(c: Ctx) {
       const dev = Number(pos.deviceId), a = pos.attributes, q = quandoDe(pos);
       const tipo = classificarAlarme(a.alarm);
       if (tipo) await f(dev, tipo, q, { alarme: a.alarm, origem_pos: true });
-      if (typeof a.charge === "boolean") {
-        const { data: ant } = await db.from("alerta_estado").select("charge").eq("device_id", dev).maybeSingle();
-        await db.from("alerta_estado").upsert({ device_id: dev, charge: a.charge, atualizado_em: new Date().toISOString() });
-        if (ant && ant.charge === true && a.charge === false && tipo !== "bat") await f(dev, "bat", q, { charge: false });
+      if (typeof a.charge === "boolean" || typeof a.ignition === "boolean") {
+        const { data: ant } = await db.from("alerta_estado").select("charge,ultima_ignicao,parado_avisado_em").eq("device_id", dev).maybeSingle();
+        const agora = new Date();
+        const novo: Obj = { device_id: dev, atualizado_em: agora.toISOString() };
+        if (typeof a.charge === "boolean") novo.charge = a.charge;
+        if (a.ignition === true) { novo.ultima_ignicao = q.toISOString(); novo.parado_avisado_em = null; }
+        else if (a.ignition === false && !ant?.ultima_ignicao) novo.ultima_ignicao = q.toISOString(); // primeira vez: começa a contar daqui
+        if (typeof a.charge === "boolean" && ant && ant.charge === true && a.charge === false && tipo !== "bat") await f(dev, "bat", q, { charge: false });
+        // carro parado há muitos dias: o J16 não mede a bateria do carro, então avisa pelo tempo com a ignição desligada
+        if (a.ignition === false && ant?.ultima_ignicao && !ant.parado_avisado_em) {
+          const { data: cf } = await db.from("configuracoes").select("valor").eq("chave", "alertas_config").maybeSingle();
+          const cfg = { ...ALERTAS_PADRAO, ...(cf?.valor || {}) };
+          const dias = Math.floor((agora.getTime() - new Date(ant.ultima_ignicao).getTime()) / 86400000);
+          if (cfg.parado_ativo && dias >= Number(cfg.parado_dias)) {
+            await f(dev, "parado", agora, { dias, desde: ant.ultima_ignicao }, String(dias));
+            novo.parado_avisado_em = agora.toISOString();
+          }
+        }
+        await db.from("alerta_estado").upsert(novo);
       }
       // o J16 não manda alarme de bateria baixa: avisa quando está sem alimentação e a bateria interna cai a 20% ou menos
       if (a.charge === false && typeof a.batteryLevel === "number" && a.batteryLevel <= 20 && tipo !== "bat_baixa") {
