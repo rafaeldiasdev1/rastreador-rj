@@ -707,11 +707,13 @@ const Traccar = {
     const ate = dias === 1 ? new Date(de.getTime() + 864e5) : new Date();
     const q = (a, b) => new URLSearchParams({ deviceId: this.dev.id, from: a.toISOString(), to: b.toISOString() });
     const antes = new Date(de.getTime() - 864e5);
-    const [tr, pa] = await Promise.all([
+    let tr, pa, ev;
+    [tr, pa, ev] = await Promise.all([
       this.api('/api/reports/trips?' + q(de, ate)),
-      this.api('/api/reports/stops?' + q(antes, ate)).catch(() => [])
+      this.api('/api/reports/stops?' + q(antes, ate)).catch(() => []),
+      this.api('/api/reports/events?' + q(antes, ate) + '&type=ignitionOff').catch(() => null)
     ]);
-    const viagens = tr.map((t) => ({ tipo: 'viagem', inicio: new Date(t.startTime).getTime(), fim: new Date(t.endTime).getTime(), dist: (t.distance || 0) / 1000, max: Math.round((t.maxSpeed || 0) * 1.852), rota: (t.startAddress || 'Início') + ' → ' + (t.endAddress || 'Fim'), sa: t.startAddress || '', ea: t.endAddress || '', slat: t.startLat, slon: t.startLon, elat: t.endLat, elon: t.endLon }));
+    let viagens = tr.map((t) => ({ tipo: 'viagem', inicio: new Date(t.startTime).getTime(), fim: new Date(t.endTime).getTime(), dist: (t.distance || 0) / 1000, max: Math.round((t.maxSpeed || 0) * 1.852), rota: (t.startAddress || 'Início') + ' → ' + (t.endAddress || 'Fim'), sa: t.startAddress || '', ea: t.endAddress || '', slat: t.startLat, slon: t.startLon, elat: t.endLat, elon: t.endLon }));
     /* o servidor às vezes devolve máx. 0: calcula pelas posições da viagem */
     await Promise.all(viagens.filter((v) => !v.max).slice(0, 25).map(async (v) => {
       try {
@@ -719,7 +721,25 @@ const Traccar = {
         v.max = Math.round(r.reduce((m, p) => Math.max(m, p.speed || 0), 0) * 1.852);
       } catch (e) { /* mantém 0 */ }
     }));
+    /* O servidor corta a viagem a cada parada (semáforo, trânsito). Se a ignição não foi desligada, é a mesma viagem. */
+    const desligadas = (ev || []).map((e) => new Date(e.eventTime).getTime());
+    const juntas = [], absorvidas = [];
+    viagens.slice().sort((a, b) => a.inicio - b.inicio).forEach((t) => {
+      const u = juntas[juntas.length - 1];
+      if (u) {
+        const folga = t.inicio - u.fim;
+        const desligou = desligadas.some((o) => o >= u.fim - 90000 && o <= t.inicio + 30000);
+        if (folga >= 0 && folga <= 60 * 6e4 && (ev ? !desligou : folga <= 10 * 6e4)) {
+          absorvidas.push([u.fim - 120000, t.inicio + 120000]);
+          Object.assign(u, { fim: t.fim, dist: u.dist + t.dist, max: Math.max(u.max, t.max), ea: t.ea, elat: t.elat, elon: t.elon, rota: (u.sa || 'Início') + ' → ' + (t.ea || 'Fim'), pausas: (u.pausas || 0) + 1, tempoPausa: (u.tempoPausa || 0) + folga });
+          return;
+        }
+      }
+      juntas.push(t);
+    });
+    viagens = juntas;
     const agora = Date.now();
+    pa = pa.filter((t) => { const i = new Date(t.startTime).getTime(), f = new Date(t.endTime).getTime(); return !absorvidas.some(([a, b]) => i >= a && f <= b); });
     const paradas = pa.map((t) => {
       const inicio = new Date(t.startTime).getTime(), fim = new Date(t.endTime).getTime();
       const noite = new Date(inicio).toDateString() !== new Date(fim).toDateString() && fim - inicio >= 4 * 36e5;
@@ -1136,7 +1156,7 @@ async function renderHistorico() {
   let vs = [];
   try { vs = await fonte().viagens(diaHist); } catch (e) { l.innerHTML = '<div class="vazio">Não foi possível carregar o histórico.</div>'; return; }
   const mov = vs.filter((v) => !v.tipo || v.tipo === 'viagem');
-  const dist = mov.reduce((s, v) => s + v.dist, 0), tempo = mov.reduce((s, v) => s + (v.fim - v.inicio), 0), max = mov.reduce((s, v) => Math.max(s, v.max), 0);
+  const dist = mov.reduce((s, v) => s + v.dist, 0), tempo = mov.reduce((s, v) => s + (v.fim - v.inicio - (v.tempoPausa || 0)), 0), max = mov.reduce((s, v) => Math.max(s, v.max), 0);
   $('h-resumo').innerHTML = [['Distância', dist.toFixed(0) + ' km'], ['Em movimento', dur(tempo)], ['Vel. máx.', max + ' km/h']].map(([a, b]) => '<div class="card"><small>' + a + '</small><b class="orb" style="font-size:15px">' + b + '</b></div>').join('');
   const svg = (d) => '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>';
   const rel = (d) => { const o = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5); return o === 0 ? 'HOJE' : o === 1 ? 'ONTEM' : new Date(d).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' }).replace('.', '').toUpperCase(); };
@@ -1151,7 +1171,7 @@ async function renderHistorico() {
     if (t === 'viagem') {
       const km = v.dist.toFixed(1).replace('.', ',') + ' km';
       const info = v.rota ? v.rota : esc(v.de) + ' → ' + esc(v.para);
-      corpo = '<b>Viagem · ' + km + ' · ' + dur(v.fim - v.inicio) + '</b><span>' + (v.rota ? esc(v.rota) : esc(v.de) + ' → ' + esc(v.para)) + '</span><span style="color:var(--ci)">⏻ Ligou às ' + hora(v.inicio) + ' · ' + (v.aberto ? 'em andamento' : 'desligou às ' + hora(v.fim)) + '</span><span>' + (v.via ? 'via ' + esc(v.via) + ' · ' : '') + 'máx. ' + v.max + ' km/h' + (v.media ? ' · média ' + v.media + ' km/h' : '') + '</span>' + (v.excesso ? '<span style="color:var(--la)">⚠ Excesso de velocidade: ' + v.max + ' km/h (' + esc(v.excesso) + ')</span>' : '');
+      corpo = '<b>Viagem · ' + km + ' · ' + dur(v.fim - v.inicio) + '</b><span>' + (v.rota ? esc(v.rota) : esc(v.de) + ' → ' + esc(v.para)) + '</span><span style="color:var(--ci)">⏻ Ligou às ' + hora(v.inicio) + ' · ' + (v.aberto ? 'em andamento' : 'desligou às ' + hora(v.fim)) + '</span>' + (v.pausas ? '<span>' + v.pausas + (v.pausas > 1 ? ' paradas' : ' parada') + ' no caminho (' + dur(v.tempoPausa) + ') com a ignição ligada</span>' : '') + '<span>' + (v.via ? 'via ' + esc(v.via) + ' · ' : '') + 'máx. ' + v.max + ' km/h' + (v.media ? ' · média ' + v.media + ' km/h' : '') + '</span>' + (v.excesso ? '<span style="color:var(--la)">⚠ Excesso de velocidade: ' + v.max + ' km/h (' + esc(v.excesso) + ')</span>' : '');
     } else if (t === 'parada') {
       corpo = '<b>Parado · ' + dur(v.fim - v.inicio) + (v.aberto ? ' (em andamento)' : '') + '</b><span>' + esc(v.local) + '</span><span>Ignição desligada</span>';
     } else {
