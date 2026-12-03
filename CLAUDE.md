@@ -17,3 +17,8 @@ O Rafael quer gerenciar o negócio inteiro pelo **painel admin** (`app.rjdomotic
 - `docs/admin/os.html`, `docs/instalador/` e `docs/curso/` são editados direto em `docs/`.
 - A função `api` é publicada no Supabase (projeto `xpafmvjlwgmhmvhfsqrg`) com `verify_jwt: false`. Mantenha `supabase/functions/api/index.ts` igual à versão publicada.
 - Nunca coloque tokens, senhas ou o `traccar.xml` no repositório (ele é público) nem no chat.
+
+## Material interno (fora do git)
+
+- `privado/` está no `.gitignore` e nunca vai para o GitHub. Ali ficam anotações e fotos com dados de clientes (placa, e-mail, localização).
+- `privado/marketing/`: aprendizados, erros, descobertas e fotos de cada dia de testes, para os vídeos de marketing. Leia o mais recente antes de planejar um vídeo ou mexer no Traccar. Exemplo: `video-rastreador-2026-12-03/APRENDIZADOS-03-12-2026.md`.
