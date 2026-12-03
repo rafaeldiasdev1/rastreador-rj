@@ -817,7 +817,14 @@ const Cerca = {
       const d = await this.chamar({ acao: 'listar' });
       this.cfg = d.config; this.lista = d.cercas || [];
       bl.hidden = !d.config.ativa;
-    } catch (e) { bl.hidden = true; return; }
+    } catch (e) {
+      // não esconde: mostra o motivo (o mais comum é a sessão ter caído quando o servidor reiniciou)
+      const exp = /sessão expirou/i.test(e.message);
+      bl.hidden = false; $('cerca-nova').hidden = true;
+      $('cerca-lista').innerHTML = `<div class="linha" style="color:var(--mu);display:block">${esc(e.message)}${exp ? '<button class="btn2" type="button" id="cerca-reentrar" style="height:36px;margin-top:10px">Entrar de novo</button>' : ''}</div>`;
+      if (exp) $('cerca-reentrar').addEventListener('click', () => { fonte().parar(); logado = false; location.hash = '#entrar'; });
+      return;
+    }
     this.desenhar();
   },
   desenhar() {
@@ -1486,6 +1493,12 @@ pcVeiculo();
   }
   rota(); render();
 })();
+// ao voltar do segundo plano, confere se a sessão ainda vale (o servidor perde as sessões quando reinicia)
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || cfg.demo || !logado) return;
+  try { await Traccar.api('/api/session'); }
+  catch (e) { if (e.message === 'sessao' || e.message === 'suspenso') { fonte().parar(); logado = false; location.hash = '#entrar'; toast('Sua sessão expirou. Entre de novo.', true); } }
+});
 
 // app instalável (só funciona quando hospedado no endereço próprio)
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
