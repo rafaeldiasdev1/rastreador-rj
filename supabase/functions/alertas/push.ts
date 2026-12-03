@@ -153,10 +153,13 @@ export function criarPush(c: Ctx) {
   }
 
   // ---------------- o Traccar avisando ----------------
+  // J16 (GT06), medido em 03/12/2026: não manda tensão (`power`) nem alarme de corte; manda `charge`
+  // (alimentação ligada) e `batteryLevel` (16 a 100, em degraus). O sensor de impacto chega como
+  // alarme 0xF2, que o Traccar traduz como "accident".
   function classificarAlarme(a: string | undefined): string | null {
     switch (a) {
       case "powerCut": case "powerOff": return "bat";
-      case "vibration": case "tampering": case "movement": case "tow": case "shock": return "vib";
+      case "vibration": case "tampering": case "movement": case "tow": case "shock": case "accident": case "collision": return "vib";
       case "lowBattery": case "lowPower": return "bat_baixa";
       case "sos": return "sos";
       default: return null;
@@ -204,6 +207,10 @@ export function criarPush(c: Ctx) {
         const { data: ant } = await db.from("alerta_estado").select("charge").eq("device_id", dev).maybeSingle();
         await db.from("alerta_estado").upsert({ device_id: dev, charge: a.charge, atualizado_em: new Date().toISOString() });
         if (ant && ant.charge === true && a.charge === false && tipo !== "bat") await f(dev, "bat", q, { charge: false });
+      }
+      // o J16 não manda alarme de bateria baixa: avisa quando está sem alimentação e a bateria interna cai a 20% ou menos
+      if (a.charge === false && typeof a.batteryLevel === "number" && a.batteryLevel <= 20 && tipo !== "bat_baixa") {
+        await f(dev, "bat_baixa", q, { batteryLevel: a.batteryLevel });
       }
     }
     return json({ ok: true, feitos });
