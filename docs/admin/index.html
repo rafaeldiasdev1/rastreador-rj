@@ -1012,6 +1012,11 @@ async function telaConfig() {
       ${linhaInteg('Mercado Pago (boleto e Pix)', integ.mercadopago, 'MP_ACCESS_TOKEN')}
       ${linhaInteg('E-mail (Resend)', integ.email, 'RESEND_API_KEY, EMAIL_REMETENTE')}
       ${linhaInteg('WhatsApp (API oficial da Meta)', integ.whatsapp, 'WHATSAPP_TOKEN, WHATSAPP_PHONE_ID')}
+      <form class="form" id="fpixel" style="margin-top:12px">
+        <label class="campo c12"><span>Pixel da Meta (ID do conjunto de dados) ${OF.meta_pixel_id ? '<span class="badge b-ok">ativo no app</span>' : '<span class="badge b-mu">desligado</span>'}</span><input name="pixel" inputmode="numeric" autocomplete="off" placeholder="Ex.: 1234567890123456 (deixe vazio para desligar)" value="${esc(OF.meta_pixel_id || '')}"></label>
+        <p class="mu pq c12" style="margin:0;line-height:1.5">Com o Pixel, a Meta sabe quem abriu o app e quem concluiu o pré-cadastro, e as campanhas podem buscar mais pessoas parecidas. O ID fica no Gerenciador de Eventos da Meta.</p>
+        <div class="acoes c12" style="justify-content:flex-end"><button class="btn">Salvar Pixel</button></div>
+      </form>
       <p class="mu pq" style="line-height:1.6;margin:14px 0 6px">Enquanto uma integração está em "Simulado", o sistema registra o que faria em Mensagens, sem enviar nada de verdade.</p>
       <p class="pq" style="margin:10px 0 4px"><b>URL de notificações para o Mercado Pago</b> ${integ.mp_assinatura ? '<span class="badge b-ok">assinatura conferida</span>' : ''}</p>
       <div style="display:flex;gap:8px;align-items:center"><code style="flex:1">${esc(integ.webhook_url)}</code><button class="btn2 mini" id="cp-wh">Copiar</button></div>
@@ -1168,12 +1173,23 @@ async function telaConfig() {
   $('#foferta').onsubmit = (e) => {
     e.preventDefault();
     const v = Object.fromEntries(new FormData(e.target)), num = (x) => Number(String(x || '').replace(/\./g, '').replace(',', '.'));
-    const of = { preco_cheio: num(v.preco_cheio), preco_promo: num(v.preco_promo), meses_promo: Math.round(Number(v.meses_promo)), instalacao_cheia: num(v.instalacao_cheia), instalacao_promo: num(v.instalacao_promo), data_estreia: v.data_estreia };
+    const of = { meta_pixel_id: OF.meta_pixel_id || '', preco_cheio: num(v.preco_cheio), preco_promo: num(v.preco_promo), meses_promo: Math.round(Number(v.meses_promo)), instalacao_cheia: num(v.instalacao_cheia), instalacao_promo: num(v.instalacao_promo), data_estreia: v.data_estreia };
     if (!(of.preco_cheio > 0 && of.preco_promo > 0 && of.instalacao_cheia > 0 && of.instalacao_promo >= 0)) return toast('Preencha todos os valores.', true);
     if (of.preco_promo > of.preco_cheio || of.instalacao_promo > of.instalacao_cheia) return toast('O preço promocional não pode ser maior que o normal.', true);
     if (!(of.meses_promo >= 1)) return toast('Informe os meses da promoção.', true);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(of.data_estreia || '')) return toast('Informe a data de estreia.', true);
     rodar(e.target.querySelector('.btn'), async () => { chk(await sb.from('configuracoes').upsert({ chave: 'oferta', valor: of })); toast('Oferta salva. O app já mostra os novos valores.'); });
+  };
+  $('#fpixel').onsubmit = (e) => {
+    e.preventDefault();
+    const id = String(new FormData(e.target).get('pixel') || '').replace(/\D/g, '');
+    if (id && !/^\d{10,20}$/.test(id)) return toast('O ID do Pixel tem só números (de 10 a 20 dígitos).', true);
+    rodar(e.target.querySelector('.btn'), async () => {
+      const { data } = await sb.from('configuracoes').select('valor').eq('chave', 'oferta').maybeSingle();
+      chk(await sb.from('configuracoes').upsert({ chave: 'oferta', valor: { ...OF, ...(data && data.valor || {}), meta_pixel_id: id } }));
+      OF.meta_pixel_id = id;
+      toast(id ? 'Pixel salvo. O app já envia os eventos para a Meta.' : 'Pixel desligado.');
+    });
   };
   $('#b-waba').onclick = (e) => rodar(e.currentTarget, async () => { chk(await sb.from('configuracoes').upsert({ chave: 'whatsapp_waba_id', valor: so($('#waba').value) })); toast('Conta do WhatsApp salva.'); });
   $('#b-modelos').onclick = (e) => rodar(e.currentTarget, async () => {

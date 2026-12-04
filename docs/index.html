@@ -1427,7 +1427,23 @@ function aplicarOferta() {
   });
   contagem();
 }
-fetch('https://xpafmvjlwgmhmvhfsqrg.supabase.co/functions/v1/api/oferta').then((r) => r.json()).then((d) => { if (d && d.oferta) { OFERTA = { ...OFERTA, ...d.oferta }; aplicarOferta(); } }).catch(() => {});
+/* Pixel da Meta: só liga se o ID estiver no painel (Configurações → Integrações) */
+const Pixel = {
+  id: null,
+  iniciar(id) {
+    id = String(id || '');
+    if (this.id || !/^\d{10,20}$/.test(id)) return;
+    this.id = id;
+    /* eslint-disable */
+    !function (f, b, e, v, n, t, s) { if (f.fbq) return; n = f.fbq = function () { n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments); };
+      if (!f._fbq) f._fbq = n; n.push = n; n.loaded = !0; n.version = '2.0'; n.queue = []; t = b.createElement(e); t.async = !0; t.src = v;
+      s = b.getElementsByTagName(e)[0]; s.parentNode.insertBefore(t, s); }(window, document, 'script', 'https://connect.facebook.net/en_US/fbevents.js');
+    window.fbq('init', id);
+    window.fbq('track', 'PageView');
+  },
+  evento(nome, dados) { try { if (this.id && window.fbq) window.fbq('track', nome, dados || {}); } catch (e) {} }
+};
+fetch('https://xpafmvjlwgmhmvhfsqrg.supabase.co/functions/v1/api/oferta').then((r) => r.json()).then((d) => { if (d && d.oferta) { OFERTA = { ...OFERTA, ...d.oferta }; aplicarOferta(); Pixel.iniciar(OFERTA.meta_pixel_id); } }).catch(() => {});
 
 /* ============ contagem para a inauguração ============ */
 function contagem() {
@@ -1460,8 +1476,8 @@ function pcLimpar() {
   $('f-precad').reset(); $('pc-veics').innerHTML = ''; pcVeiculo(); $('pc-add').style.display = '';
   $('pc-erro').textContent = ''; $('f-precad').style.display = ''; $('pc-ok').style.display = 'none';
 }
-$('l-precad').addEventListener('click', () => { pcLimpar(); location.hash = '#precadastro'; });
-$('l-precad2').addEventListener('click', () => { pcLimpar(); location.hash = '#precadastro'; });
+$('l-precad').addEventListener('click', () => { pcLimpar(); location.hash = '#precadastro'; Pixel.evento('ViewContent', { content_name: 'pre-cadastro' }); });
+$('l-precad2').addEventListener('click', () => { pcLimpar(); location.hash = '#precadastro'; Pixel.evento('ViewContent', { content_name: 'pre-cadastro' }); });
 $('pc-voltar').addEventListener('click', () => { location.hash = '#entrar'; });
 $('pc-fim').addEventListener('click', () => { location.hash = '#entrar'; });
 $('pc-add').addEventListener('click', pcVeiculo);
@@ -1481,6 +1497,7 @@ $('f-precad').addEventListener('submit', async (e) => {
     const d = await r.json().catch(() => ({}));
     if (!r.ok || d.erro) throw new Error(d.erro || 'Não foi possível enviar agora. Tente novamente.');
     $('f-precad').style.display = 'none'; $('pc-ok').style.display = 'flex'; window.scrollTo(0, 0);
+    Pixel.evento('Lead', { content_name: 'pre-cadastro', value: Number(OFERTA.preco_promo) || 0, currency: 'BRL' });
   } catch (ex) { err.textContent = ex.message === 'Failed to fetch' ? 'Sem conexão. Verifique a internet e tente de novo.' : ex.message; }
   finally { b.disabled = false; b.textContent = 'QUERO A PROMOÇÃO'; }
 });
